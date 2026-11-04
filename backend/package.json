@@ -1,0 +1,31 @@
+{
+  "name": "mockmaster-backend",
+  "version": "1.0.0",
+  "description": "Backend REST API for FreeMockMaster Clone",
+  "main": "src/server.js",
+  "type": "module",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch-path=src src/server.js",
+    "free:port": "powershell -Command \"$p = (Get-NetTCPConnection -LocalPort 5000 -ErrorAction SilentlyContinue).OwningProcess; if ($p) { Stop-Process -Id $p -Force; Write-Host 'Port 5000 freed!' } else { Write-Host 'Port 5000 is already free.' }\""
+  },
+  "keywords": [
+    "mock-test",
+    "dsssb",
+    "ssc",
+    "exam-prep"
+  ],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "jsonwebtoken": "^9.0.2",
+    "mongoose": "^9.11.4",
+    "multer": "^2.5.0",
+    "nodemailer": "^10.3.1",
+    "pdf-parse": "^2.4.5"
+  }
+}
