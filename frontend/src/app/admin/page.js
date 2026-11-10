@@ -697,7 +697,7 @@ export default function AdminDashboardPage() {
                         style={{
                           background: '#f8fafc',
                           borderBottom: '2px solid var(--border-subtle)',
-                          color: 'var(--text-muted)',
+                          color: '#1e293b',
                           fontSize: '0.74rem',
                           textTransform: 'uppercase',
                           letterSpacing: '0.04em',
@@ -741,7 +741,7 @@ export default function AdminDashboardPage() {
                               </div>
                               <div>
                                 <div style={{ fontWeight: 800, color: 'var(--text-main)', fontSize: '0.92rem' }}>{u.name}</div>
-                                <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', fontWeight: 500, marginTop: 2 }}>
+                                <div style={{ fontSize: '0.78rem', color: '#475569', fontWeight: 600, marginTop: 2 }}>
                                   {u.email} • {u.mobile || 'No Mobile'}
                                 </div>
                               </div>
@@ -749,7 +749,7 @@ export default function AdminDashboardPage() {
                           </td>
 
                           <td style={{ padding: '14px 18px' }}>
-                            <span style={{ fontSize: '0.84rem', color: '#0284c7', fontWeight: 600 }}>
+                            <span style={{ fontSize: '0.84rem', color: '#0284c7', fontWeight: 700 }}>
                               {u.targetExam || 'General'}
                             </span>
                           </td>

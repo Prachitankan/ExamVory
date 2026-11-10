@@ -2,8 +2,10 @@ import mongoose from 'mongoose';
 import { db } from '../models/db.js';
 import { AttemptModel } from '../models/Attempt.model.js';
 import { isValidEmail, isValidMobile, normalizeMobile } from '../utils/validators.js';
-import { parseMockPdf, parseDigiAlmUrl, buildMockModels } from '../utils/pdfParser.js';
+import { parseMockPdf, parseDigiAlmUrl, parsePaperFromUrl, buildMockModels } from '../utils/pdfParser.js';
 import { computeContentHash } from '../utils/deduplication.js';
+import { processQuestionsForBank } from '../utils/aiQuestionExtractor.js';
+import { checkPatternReadiness, generateTestsFromBank } from '../utils/testGenerator.js';
 
 /**
  * Admin Overview & Analytics Tracker
@@ -407,5 +409,260 @@ export const clearAllMocks = async (req, res) => {
     return res.json({ success: true, message: 'All mock tests cleared from database.' });
   } catch (err) {
     return res.status(500).json({ error: 'Failed to clear mock tests', details: err.message });
+  }
+};
+
+/**
+ * 1. GET /api/admin/question-bank
+ * Query questions with filters (subject, category, answerStatus, search) and bank statistics
+ */
+export const getQuestionBank = async (req, res) => {
+  try {
+    const { subject, category, search, answerStatus, page = 1, limit = 50 } = req.query;
+
+    const [data, stats] = await Promise.all([
+      db.getQuestionsFromBank({
+        subject,
+        category,
+        search,
+        answerStatus,
+        page: parseInt(page, 10) || 1,
+        limit: parseInt(limit, 10) || 50
+      }),
+      db.getQuestionBankStats({ category })
+    ]);
+
+    return res.json({
+      success: true,
+      stats,
+      questions: data.questions,
+      pagination: data.pagination
+    });
+  } catch (err) {
+    console.error('Failed to get question bank:', err);
+    return res.status(500).json({ error: 'Failed to fetch question bank', details: err.message });
+  }
+};
+
+/**
+ * 2. POST /api/admin/question-bank/ingest
+ * Ingest questions from uploaded PDF, DigiALM URL, or pre-parsed data directly into Question Bank
+ */
+export const ingestToQuestionBank = async (req, res) => {
+  try {
+    let parsedData = null;
+    let sourceMeta = {};
+
+    if (req.file) {
+      parsedData = await parseMockPdf(req.file.buffer);
+      sourceMeta = {
+        filename: req.file.originalname,
+        category: req.body.category || parsedData.examName
+      };
+    } else if (req.body.url) {
+      const url = req.body.url.trim();
+      parsedData = await parsePaperFromUrl(url);
+      sourceMeta = {
+        url,
+        category: req.body.category || parsedData.examName
+      };
+    } else if (req.body.parsedData) {
+      parsedData = req.body.parsedData;
+      sourceMeta = {
+        category: req.body.category || parsedData.examName
+      };
+    } else {
+      return res.status(400).json({ error: 'Please provide a PDF file, a paper URL, or parsedData.' });
+    }
+
+    // Process questions for question bank
+    const processed = await processQuestionsForBank(parsedData, sourceMeta);
+
+    // Save to MongoDB Question Bank
+    const saveResult = await db.saveQuestionsToBank(processed.questions);
+
+    return res.json({
+      success: true,
+      message: `Successfully extracted ${processed.totalQuestions} questions into Question Bank (${saveResult.inserted} new, ${saveResult.updated} updated).`,
+      examName: processed.examName,
+      category: processed.category,
+      totalQuestions: processed.totalQuestions,
+      subjectBreakdown: processed.subjectBreakdown,
+      saveResult
+    });
+  } catch (err) {
+    console.error('Ingest to Question Bank error:', err);
+    return res.status(500).json({ error: 'Failed to ingest questions into Question Bank: ' + err.message, details: err.message });
+  }
+};
+
+/**
+ * 3. PATCH /api/admin/question-bank/:id
+ * Edit an individual question (text, options, correct answer, status, etc.)
+ */
+export const updateQuestionInBank = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const updates = req.body;
+
+    const updated = await db.updateQuestionInBank(id, updates);
+    if (!updated) {
+      return res.status(404).json({ error: 'Question not found' });
+    }
+
+    return res.json({
+      success: true,
+      message: 'Question updated successfully',
+      question: updated
+    });
+  } catch (err) {
+    console.error('Update question error:', err);
+    return res.status(500).json({ error: 'Failed to update question', details: err.message });
+  }
+};
+
+/**
+ * 4. DELETE /api/admin/question-bank/:id
+ * Remove a question from the question bank
+ */
+export const deleteQuestionFromBank = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const deleted = await db.deleteQuestionFromBank(id);
+    if (!deleted) {
+      return res.status(404).json({ error: 'Question not found' });
+    }
+
+    return res.json({
+      success: true,
+      message: 'Question deleted from Question Bank'
+    });
+  } catch (err) {
+    console.error('Delete question error:', err);
+    return res.status(500).json({ error: 'Failed to delete question', details: err.message });
+  }
+};
+
+/**
+ * 5. GET /api/admin/exam-patterns
+ * Fetch all available exam patterns
+ */
+export const getExamPatterns = async (req, res) => {
+  try {
+    const patterns = await db.getExamPatterns();
+    return res.json({ success: true, patterns });
+  } catch (err) {
+    return res.status(500).json({ error: 'Failed to fetch exam patterns', details: err.message });
+  }
+};
+
+/**
+ * 6. POST /api/admin/exam-patterns
+ * Create or update an exam pattern
+ */
+export const saveExamPattern = async (req, res) => {
+  try {
+    const pattern = await db.saveExamPattern(req.body);
+    return res.json({ success: true, pattern });
+  } catch (err) {
+    return res.status(500).json({ error: 'Failed to save exam pattern', details: err.message });
+  }
+};
+
+/**
+ * 7. POST /api/admin/generate-tests/check-readiness
+ * Checks if question bank has enough questions for the selected pattern
+ */
+export const checkTestGenerationReadiness = async (req, res) => {
+  try {
+    const { patternId, category } = req.body;
+    if (!patternId) {
+      return res.status(400).json({ error: 'Pattern ID is required' });
+    }
+
+    const pattern = await db.getExamPatternById(patternId);
+    if (!pattern) {
+      return res.status(404).json({ error: 'Exam pattern not found' });
+    }
+
+    const questionBank = await db.getAllBankQuestionsForPattern(category);
+    const readiness = checkPatternReadiness(pattern, questionBank);
+
+    return res.json({
+      success: true,
+      readiness,
+      pattern
+    });
+  } catch (err) {
+    console.error('Check readiness error:', err);
+    return res.status(500).json({ error: 'Failed to check test generation readiness', details: err.message });
+  }
+};
+
+/**
+ * 8. POST /api/admin/generate-tests
+ * Generates mock tests from Question Bank matching exam pattern and publishes to catalog
+ */
+export const generateTestsFromBankEndpoint = async (req, res) => {
+  try {
+    const {
+      patternId,
+      category,
+      examName,
+      count = 1,
+      testType = 'FULL',
+      subject,
+      allowReuse = false,
+      shift = 'Shift 1',
+      examDate = new Date().toLocaleDateString('en-GB')
+    } = req.body;
+
+    if (!patternId) {
+      return res.status(400).json({ error: 'Pattern ID is required' });
+    }
+
+    const pattern = await db.getExamPatternById(patternId);
+    if (!pattern) {
+      return res.status(404).json({ error: 'Exam pattern not found' });
+    }
+
+    const questionBank = await db.getAllBankQuestionsForPattern(category);
+
+    const generated = generateTestsFromBank({
+      pattern,
+      questionBank,
+      category: category || pattern.targetCategories?.[0] || 'Assistant Section Officer (ASO)',
+      examName: examName || pattern.name,
+      count: parseInt(count, 10) || 1,
+      testType,
+      subject,
+      allowReuse: Boolean(allowReuse),
+      shift,
+      examDate
+    });
+
+    // Save generated mocks to MongoDB catalog and tag questions
+    for (const m of generated.mocks) {
+      await db.saveMock(m);
+      await db.tagQuestionsUsedInMock(generated.updatedQuestionIds, m.id);
+    }
+
+    return res.json({
+      success: true,
+      message: `Successfully generated and published ${generated.mocks.length} ${testType === 'FULL' ? 'Full Mock Test(s)' : 'Sectional Drill(s)'}!`,
+      count: generated.mocks.length,
+      mocks: generated.mocks.map(m => ({
+        id: m.id,
+        title: m.title,
+        totalQuestions: m.totalQuestions,
+        durationMinutes: m.durationMinutes,
+        sections: m.sections,
+        category: m.category,
+        mockType: m.mockType
+      }))
+    });
+  } catch (err) {
+    console.error('Generate tests error:', err);
+    return res.status(400).json({ error: err.message });
   }
 };

@@ -13,8 +13,127 @@ import { PendingRegistrationModel } from './PendingRegistration.model.js';
 import { AttemptModel } from './Attempt.model.js';
 import { MockModel } from './Mock.model.js';
 import { ReviewModel, StoryModel, SubmissionModel } from './Extra.models.js';
+import { QuestionModel } from './Question.model.js';
+import { ExamPatternModel } from './ExamPattern.model.js';
 import { normalizeMobile } from '../utils/validators.js';
 import { findRedundantMock, normalizeCanonicalUrl } from '../utils/deduplication.js';
+
+export const DEFAULT_EXAM_PATTERNS = [
+  {
+    id: 'pattern_dsssb_200',
+    name: 'DSSSB Combined Tier-1 (200 Questions)',
+    examType: 'DSSSB',
+    targetCategories: [
+      'Assistant Section Officer (ASO)',
+      'DASS Grade II / IV (LDC / Jr. Assistant)',
+      'Patwari / Head Clerk',
+      'Welfare Officer / Probation Officer'
+    ],
+    durationMinutes: 120,
+    totalQuestions: 200,
+    totalMarks: 200,
+    negativeMarking: 0.25,
+    rules: {
+      noSectionSwitch: true,
+      sectionalTimer: false,
+      subsectionsPerSubject: 2
+    },
+    sections: [
+      { name: 'General Awareness', subject: 'General Awareness', questionCount: 40, subsections: 2 },
+      { name: 'General Intelligence and Reasoning Ability', subject: 'General Intelligence and Reasoning Ability', questionCount: 40, subsections: 2 },
+      { name: 'Arithmetical and Numerical Ability', subject: 'Arithmetical and Numerical Ability', questionCount: 40, subsections: 2 },
+      { name: 'Test of Hindi Language and Comprehension', subject: 'Hindi Language and Comprehension', questionCount: 40, subsections: 2 },
+      { name: 'Test of English Language and Comprehension', subject: 'English Language and Comprehension', questionCount: 40, subsections: 2 }
+    ],
+    isDefault: true
+  },
+  {
+    id: 'pattern_dsssb_100',
+    name: 'DSSSB Single Tier (100 Questions)',
+    examType: 'DSSSB',
+    targetCategories: [
+      'Multi Tasking Staff (MTS)',
+      'Warder / Matron (Prisons)'
+    ],
+    durationMinutes: 60,
+    totalQuestions: 100,
+    totalMarks: 100,
+    negativeMarking: 0.25,
+    rules: {
+      noSectionSwitch: true,
+      sectionalTimer: false,
+      subsectionsPerSubject: 1
+    },
+    sections: [
+      { name: 'General Awareness', subject: 'General Awareness', questionCount: 20, subsections: 1 },
+      { name: 'General Intelligence and Reasoning Ability', subject: 'General Intelligence and Reasoning Ability', questionCount: 20, subsections: 1 },
+      { name: 'Arithmetical and Numerical Ability', subject: 'Arithmetical and Numerical Ability', questionCount: 20, subsections: 1 },
+      { name: 'Test of Hindi Language and Comprehension', subject: 'Hindi Language and Comprehension', questionCount: 20, subsections: 1 },
+      { name: 'Test of English Language and Comprehension', subject: 'English Language and Comprehension', questionCount: 20, subsections: 1 }
+    ],
+    isDefault: false
+  },
+  {
+    id: 'pattern_sectional_drill_40',
+    name: 'Sectional Mastery Drill (40 Questions)',
+    examType: 'DSSSB',
+    targetCategories: [],
+    durationMinutes: 24,
+    totalQuestions: 40,
+    totalMarks: 40,
+    negativeMarking: 0.25,
+    rules: {
+      noSectionSwitch: true,
+      sectionalTimer: false,
+      subsectionsPerSubject: 2
+    },
+    sections: [
+      { name: 'Single Subject Drill', subject: 'Arithmetical and Numerical Ability', questionCount: 40, subsections: 2 }
+    ],
+    isDefault: false
+  },
+  {
+    id: 'pattern_sectional_drill_20',
+    name: 'Speed Booster Drill (20 Questions)',
+    examType: 'DSSSB',
+    targetCategories: [],
+    durationMinutes: 12,
+    totalQuestions: 20,
+    totalMarks: 20,
+    negativeMarking: 0.25,
+    rules: {
+      noSectionSwitch: true,
+      sectionalTimer: false,
+      subsectionsPerSubject: 1
+    },
+    sections: [
+      { name: 'Speed Drill', subject: 'General Intelligence and Reasoning Ability', questionCount: 20, subsections: 1 }
+    ],
+    isDefault: false
+  },
+  {
+    id: 'pattern_ssc_cgl_tier1',
+    name: 'SSC CGL Tier-1 Pattern (100 Questions)',
+    examType: 'SSC',
+    targetCategories: ['SSC CGL', 'SSC CHSL'],
+    durationMinutes: 60,
+    totalQuestions: 100,
+    totalMarks: 200,
+    negativeMarking: 0.50,
+    rules: {
+      noSectionSwitch: false,
+      sectionalTimer: false,
+      subsectionsPerSubject: 1
+    },
+    sections: [
+      { name: 'General Intelligence and Reasoning', subject: 'General Intelligence and Reasoning Ability', questionCount: 25, subsections: 1 },
+      { name: 'General Awareness', subject: 'General Awareness', questionCount: 25, subsections: 1 },
+      { name: 'Quantitative Aptitude', subject: 'Arithmetical and Numerical Ability', questionCount: 25, subsections: 1 },
+      { name: 'English Comprehension', subject: 'English Language and Comprehension', questionCount: 25, subsections: 1 }
+    ],
+    isDefault: false
+  }
+];
 
 function buildIdFilter(id) {
   if (!id) return { _id: null };
@@ -86,6 +205,19 @@ class MongoDataStore {
         console.log('[MongoDataStore] Seeding submissions into MongoDB...');
         for (const sub of initialSubmissions) {
           await SubmissionModel.create(sub);
+        }
+      }
+
+      // 6. Seed Exam Patterns into ExamPatternModel
+      const patternCount = await ExamPatternModel.countDocuments();
+      if (patternCount === 0) {
+        console.log('[MongoDataStore] Seeding initial exam patterns into MongoDB...');
+        for (const p of DEFAULT_EXAM_PATTERNS) {
+          await ExamPatternModel.findOneAndUpdate(
+            { id: p.id },
+            { $setOnInsert: p },
+            { upsert: true }
+          );
         }
       }
 
@@ -813,6 +945,165 @@ class MongoDataStore {
   async deleteSubmission(id) {
     const doc = await SubmissionModel.findOneAndDelete(buildIdFilter(id)).lean();
     return doc ? { ...doc, id: doc.id || String(doc._id) } : null;
+  }
+
+  // --- Question Bank Methods ---
+  async saveQuestionsToBank(questions) {
+    if (!Array.isArray(questions) || questions.length === 0) return { inserted: 0, updated: 0 };
+    let inserted = 0;
+    let updated = 0;
+
+    for (const q of questions) {
+      const res = await QuestionModel.updateOne(
+        { id: q.id },
+        { $set: q },
+        { upsert: true }
+      );
+      if (res.upsertedCount > 0) inserted++;
+      else if (res.modifiedCount > 0) updated++;
+    }
+
+    return { inserted, updated, total: questions.length };
+  }
+
+  async getQuestionBankStats({ category } = {}) {
+    const match = {};
+    if (category && category !== 'ALL') {
+      match.category = { $regex: new RegExp(`^${category}$`, 'i') };
+    }
+
+    const totalQuestions = await QuestionModel.countDocuments(match);
+    const confirmedCount = await QuestionModel.countDocuments({ ...match, answerStatus: 'confirmed' });
+    const pendingCount = await QuestionModel.countDocuments({ ...match, answerStatus: { $ne: 'confirmed' } });
+    const validatedCount = await QuestionModel.countDocuments({ ...match, isValidated: true });
+
+    // Subject breakdown
+    const subjectAgg = await QuestionModel.aggregate([
+      { $match: match },
+      {
+        $group: {
+          _id: '$subject',
+          total: { $sum: 1 },
+          confirmed: { $sum: { $cond: [{ $eq: ['$answerStatus', 'confirmed'] }, 1, 0] } },
+          pending: { $sum: { $cond: [{ $ne: ['$answerStatus', 'confirmed'] }, 1, 0] } },
+          unused: { $sum: { $cond: [{ $eq: [{ $size: { $ifNull: ['$usedInMockIds', []] } }, 0] }, 1, 0] } }
+        }
+      },
+      { $sort: { total: -1 } }
+    ]);
+
+    const subjects = {};
+    subjectAgg.forEach(s => {
+      subjects[s._id] = {
+        total: s.total,
+        confirmed: s.confirmed,
+        pending: s.pending,
+        unused: s.unused
+      };
+    });
+
+    return {
+      totalQuestions,
+      confirmedCount,
+      pendingCount,
+      validatedCount,
+      subjects
+    };
+  }
+
+  async getQuestionsFromBank({ subject, category, search, answerStatus, page = 1, limit = 50 } = {}) {
+    const query = {};
+    if (subject && subject !== 'ALL') query.subject = subject;
+    if (category && category !== 'ALL') query.category = { $regex: new RegExp(`^${category}$`, 'i') };
+    if (answerStatus && answerStatus !== 'ALL') query.answerStatus = answerStatus;
+
+    if (search && search.trim()) {
+      const s = search.trim();
+      query.$or = [
+        { questionText: { $regex: s, $options: 'i' } },
+        { topic: { $regex: s, $options: 'i' } },
+        { id: { $regex: s, $options: 'i' } }
+      ];
+    }
+
+    const total = await QuestionModel.countDocuments(query);
+    const docs = await QuestionModel.find(query)
+      .sort({ createdAt: -1 })
+      .skip((page - 1) * limit)
+      .limit(limit)
+      .lean();
+
+    return {
+      questions: docs.map(d => ({ ...d, id: d.id || String(d._id) })),
+      pagination: {
+        page: Number(page),
+        limit: Number(limit),
+        total,
+        totalPages: Math.ceil(total / limit)
+      }
+    };
+  }
+
+  async getQuestionById(id) {
+    const doc = await QuestionModel.findOne(buildIdFilter(id)).lean();
+    return doc ? { ...doc, id: doc.id || String(doc._id) } : null;
+  }
+
+  async updateQuestionInBank(id, updates) {
+    const doc = await QuestionModel.findOneAndUpdate(
+      buildIdFilter(id),
+      { $set: updates },
+      { returnDocument: 'after' }
+    ).lean();
+    return doc ? { ...doc, id: doc.id || String(doc._id) } : null;
+  }
+
+  async deleteQuestionFromBank(id) {
+    const doc = await QuestionModel.findOneAndDelete(buildIdFilter(id)).lean();
+    return doc ? { ...doc, id: doc.id || String(doc._id) } : null;
+  }
+
+  async tagQuestionsUsedInMock(questionIds, mockId) {
+    if (!Array.isArray(questionIds) || questionIds.length === 0 || !mockId) return;
+    await QuestionModel.updateMany(
+      { id: { $in: questionIds } },
+      { $addToSet: { usedInMockIds: mockId } }
+    );
+  }
+
+  async getAllBankQuestionsForPattern(category) {
+    const query = { isValidated: true };
+    if (category && category !== 'ALL') {
+      query.$or = [
+        { category: { $regex: new RegExp(`^${category}$`, 'i') } },
+        { category: /dsssb/i }
+      ];
+    }
+    const docs = await QuestionModel.find(query).lean();
+    return docs.map(d => ({ ...d, id: d.id || String(d._id) }));
+  }
+
+  // --- Exam Patterns ---
+  async getExamPatterns({ examType } = {}) {
+    const query = {};
+    if (examType && examType !== 'ALL') query.examType = examType;
+    const docs = await ExamPatternModel.find(query).sort({ isDefault: -1, createdAt: 1 }).lean();
+    return docs.map(d => ({ ...d, id: d.id || String(d._id) }));
+  }
+
+  async getExamPatternById(id) {
+    const doc = await ExamPatternModel.findOne(buildIdFilter(id)).lean();
+    return doc ? { ...doc, id: doc.id || String(doc._id) } : null;
+  }
+
+  async saveExamPattern(patternData) {
+    const id = patternData.id || `pat_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`;
+    const doc = await ExamPatternModel.findOneAndUpdate(
+      { id },
+      { $set: { ...patternData, id } },
+      { upsert: true, returnDocument: 'after' }
+    ).lean();
+    return { ...doc, id: doc.id || String(doc._id) };
   }
 }
 

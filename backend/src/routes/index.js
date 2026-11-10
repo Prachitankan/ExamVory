@@ -63,6 +63,18 @@ router.post('/admin/mocks/publish-from-pdf', authenticateUser, requireAdmin, adm
 router.delete('/admin/mocks/clear-all', authenticateUser, requireAdmin, adminController.clearAllMocks);
 router.delete('/admin/mocks/:id', authenticateUser, requireAdmin, adminController.deleteMock);
 
+// Question Bank Endpoints
+router.get('/admin/question-bank', authenticateUser, requireAdmin, adminController.getQuestionBank);
+router.post('/admin/question-bank/ingest', authenticateUser, requireAdmin, upload.single('pdf'), adminController.ingestToQuestionBank);
+router.patch('/admin/question-bank/:id', authenticateUser, requireAdmin, adminController.updateQuestionInBank);
+router.delete('/admin/question-bank/:id', authenticateUser, requireAdmin, adminController.deleteQuestionFromBank);
+
+// Exam Patterns & Test Generator Endpoints
+router.get('/admin/exam-patterns', authenticateUser, requireAdmin, adminController.getExamPatterns);
+router.post('/admin/exam-patterns', authenticateUser, requireAdmin, adminController.saveExamPattern);
+router.post('/admin/generate-tests/check-readiness', authenticateUser, requireAdmin, adminController.checkTestGenerationReadiness);
+router.post('/admin/generate-tests', authenticateUser, requireAdmin, adminController.generateTestsFromBankEndpoint);
+
 // ==========================================
 // 5. Mock Tests & Attempt Engine
 // ==========================================
