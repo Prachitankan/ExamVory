@@ -403,23 +403,31 @@ export async function parseMockPdf(pdfBuffer, originalFilename = '') {
   let globalQNum = 1;
 
   for (let pageNum = 1; pageNum <= doc.numPages; pageNum++) {
-    const page = await doc.getPage(pageNum);
-    const textContent = await page.getTextContent();
-    const ops = await page.getOperatorList();
+    try {
+      const page = await doc.getPage(pageNum);
+      const textContent = await page.getTextContent();
+      let ops = { fnArray: [], argsArray: [] };
+      try {
+        ops = (await page.getOperatorList()) || { fnArray: [], argsArray: [] };
+      } catch (opErr) {
+        // Fallback if font or operator list fails on custom PDFs
+      }
 
-    let curTransform = [1, 0, 0, 1, 0, 0];
-    const ticks = [];
-    for (let i = 0; i < ops.fnArray.length; i++) {
-      const fn = ops.fnArray[i];
-      const args = ops.argsArray[i];
-      if (fn === 12 || fn === 11) curTransform = args;
-      if (fn === 85) {
-        const [img, w, h] = args;
-        if ((w === 16 && h === 16) || (typeof img === 'string' && img.endsWith('_3'))) {
-          ticks.push({ y: Math.round(curTransform[5]), x: Math.round(curTransform[4]) });
+      let curTransform = [1, 0, 0, 1, 0, 0];
+      const ticks = [];
+      const fnArray = ops.fnArray || [];
+      const argsArray = ops.argsArray || [];
+      for (let i = 0; i < fnArray.length; i++) {
+        const fn = fnArray[i];
+        const args = argsArray[i];
+        if (fn === 12 || fn === 11) curTransform = args;
+        if (fn === 85 && args) {
+          const [img, w, h] = args;
+          if ((w === 16 && h === 16) || (typeof img === 'string' && img.endsWith('_3'))) {
+            ticks.push({ y: Math.round(curTransform[5]), x: Math.round(curTransform[4]) });
+          }
         }
       }
-    }
 
     const items = textContent.items
       .map(it => ({
@@ -563,7 +571,10 @@ export async function parseMockPdf(pdfBuffer, originalFilename = '') {
 
       globalQNum++;
     }
+  } catch (pageErr) {
+    console.warn(`[pdfParser] Warning on page ${pageNum}:`, pageErr.message);
   }
+}
 
   // 3. Subsections mapping
   const subjectGroups = {};

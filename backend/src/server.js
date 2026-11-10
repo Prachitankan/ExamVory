@@ -150,6 +150,15 @@ process.on('SIGINT', cleanupAndExit);
 process.on('SIGTERM', cleanupAndExit);
 process.on('SIGUSR2', cleanupAndExit);
 
+// Graceful error protection to prevent server termination
+process.on('unhandledRejection', (reason, promise) => {
+  console.error('⚠️ [Server] Unhandled Promise Rejection intercepted:', reason);
+});
+
+process.on('uncaughtException', (err) => {
+  console.error('⚠️ [Server] Uncaught Exception intercepted:', err.message, err.stack);
+});
+
 // Initialize database and start server
 async function init() {
   try {
