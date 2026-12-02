@@ -1,4 +1,6 @@
+import crypto from 'crypto';
 import { createSlotKey, extractQuestionSignatures } from './deduplication.js';
+import { deriveExamGroup } from './pdfParser.js';
 
 /**
  * Checks readiness of the Question Bank against an Exam Pattern
@@ -91,21 +93,27 @@ export function generateTestsFromBank({
   pattern,
   questionBank,
   category,
+  subCategories = [],
   examName = '',
   count = 1,
   testType = 'FULL', // 'FULL' | 'SECTIONAL'
   subject = '', // for SECTIONAL drills
   allowReuse = false,
   shift = 'Shift 1',
-  examDate = new Date().toLocaleDateString('en-GB')
+  shiftTiming = '',
+  examDate = new Date().toLocaleDateString('en-GB'),
+  isPYQ = false,
+  examYear: customYear = null
 }) {
   const generatedMocks = [];
   const modifiedQuestionIds = new Set();
 
   const finalExamName = examName || pattern.name || 'DSSSB Examination';
   const finalCategory = category || 'Assistant Section Officer (ASO)';
+  const targetCategories = Array.isArray(subCategories) && subCategories.length > 0 ? subCategories : [finalCategory];
+  
   const yearMatch = examDate.match(/[0-9]{4}/);
-  const examYear = yearMatch ? parseInt(yearMatch[0], 10) : new Date().getFullYear();
+  const examYear = customYear || (yearMatch ? parseInt(yearMatch[0], 10) : new Date().getFullYear());
 
   const slug = (str) =>
     str
@@ -114,6 +122,11 @@ export function generateTestsFromBank({
       .replace(/^-|-$/g, '');
 
   const dateSlug = examDate.replace(/[\/\-]/g, '');
+
+  const isSectionalTimer = Boolean(pattern.rules?.sectionalTimer || pattern.timerType === 'SECTIONAL');
+  const sectionalDurationMinutes = pattern.rules?.sectionalDurationMinutes || (isSectionalTimer ? Math.round((pattern.durationMinutes || 60) / (pattern.sections?.length || 1)) : 0);
+  const correctMarks = pattern.correctMarks || (pattern.examType === 'SSC' ? 2 : 1);
+  const negativeMarks = pattern.negativeMarking !== undefined ? pattern.negativeMarking : (pattern.examType === 'SSC' ? 0.50 : 0.25);
 
   // -------------------------------------------------------------
   // Scenario 1: Generate FULL MOCK TESTS
@@ -137,7 +150,7 @@ export function generateTestsFromBank({
           );
         }
 
-        // Subdivide section if configured (e.g. 40 Qs into two 20-Q subsections)
+        // Subdivide section if configured (e.g. 40 Qs into two 20-Q subsections for DSSSB)
         const subCount = secConfig.subsections || 1;
         const qPerSub = Math.ceil(secConfig.questionCount / subCount);
 
@@ -145,8 +158,8 @@ export function generateTestsFromBank({
           const subSlice = selected.slice(subIdx * qPerSub, (subIdx + 1) * qPerSub);
           const subName =
             subCount > 1
-              ? `${secConfig.subject} (Section ${subIdx + 1})`
-              : secConfig.subject;
+              ? `${secConfig.name || secConfig.subject} (Section ${subIdx + 1})`
+              : (secConfig.name || secConfig.subject);
 
           mockSections.push(subName);
 
@@ -164,8 +177,8 @@ export function generateTestsFromBank({
               options: (q.options || []).map(o => o.text || o),
               correctOptionIndex: q.correctOptionIndex,
               correctOptionText: q.options?.[q.correctOptionIndex]?.text || '',
-              marks: q.marks || 1,
-              negativeMarks: q.negativeMarks || 0.25,
+              marks: q.marks || correctMarks,
+              negativeMarks: q.negativeMarks !== undefined ? q.negativeMarks : negativeMarks,
               en: {
                 text: q.questionText,
                 passage: q.passage || null,
@@ -184,33 +197,40 @@ export function generateTestsFromBank({
         }
       }
 
-      const mockId = `mock-${slug(finalExamName)}-${dateSlug}-${slug(shift)}-full-${testIdx}`;
+      const mockId = `mock_${crypto.randomUUID()}`;
       const slotKey = createSlotKey(finalCategory, examDate, `${shift}-gen-${testIdx}`);
 
       const fullMock = {
         id: mockId,
-        title: `${finalExamName} CBT Full Mock Paper - Test ${testIdx} (${shift})`,
+        title: isPYQ
+          ? `${finalExamName} Authentic PYQ Paper - ${examYear} (${shift})`
+          : `${finalExamName} CBT Full Mock Paper - Test ${testIdx} (${shift})`,
         category: finalCategory,
-        exam: 'DSSSB',
+        targetCategories,
+        exam: deriveExamGroup(finalCategory),
         examYear,
         examDate,
         shift,
-        shiftTiming: '09:00 AM - 11:00 AM',
+        shiftTiming: shiftTiming || (isSectionalTimer ? '60 Min CBT' : '09:00 AM - 11:00 AM'),
         slotKey,
         questionSignatures: extractQuestionSignatures(mockQuestions),
         mockType: 'FULL',
         durationMinutes: pattern.durationMinutes || 120,
         totalQuestions: mockQuestions.length,
-        totalMarks: pattern.totalMarks || mockQuestions.length,
-        markingScheme: { correct: 1, incorrect: -0.25 },
+        totalMarks: pattern.totalMarks || (mockQuestions.length * correctMarks),
+        markingScheme: { correct: correctMarks, incorrect: -Math.abs(negativeMarks) },
         sections: mockSections,
         rules: {
-          noSectionSwitch: pattern.rules?.noSectionSwitch ?? true,
-          sectionalTimer: pattern.rules?.sectionalTimer ?? false,
-          timerMinutes: pattern.durationMinutes || 120
+          noSectionSwitch: true, // Strict no section switching across all Indian CBTs
+          sectionalTimer: isSectionalTimer,
+          sectionalDurationMinutes,
+          timerMinutes: pattern.durationMinutes || (isSectionalTimer ? 60 : 120)
         },
+        isPYQ: Boolean(isPYQ),
         isSolved: true,
-        isLive: true,
+        status: 'PENDING_REVIEW',
+        isPublished: false,
+        isLive: false,
         questions: mockQuestions
       };
 
@@ -223,11 +243,14 @@ export function generateTestsFromBank({
   // -------------------------------------------------------------
   else if (testType === 'SECTIONAL') {
     const targetSubject = subject || pattern.sections?.[0]?.subject || 'Arithmetical and Numerical Ability';
+    const targetSecConfig = pattern.sections?.find(s => s.subject === targetSubject) || pattern.sections?.[0];
+    
     const pool = questionBank.filter(
       q => q.subject === targetSubject && q.isValidated !== false
     );
 
-    const questionsPerTest = pattern.totalQuestions || 20;
+    const questionsPerTest = targetSecConfig?.questionCount || pattern.totalQuestions || 25;
+    const secDuration = targetSecConfig?.durationMinutes || sectionalDurationMinutes || 15;
 
     for (let testIdx = 1; testIdx <= count; testIdx++) {
       const selected = selectQuestionsForSection(pool, questionsPerTest, allowReuse);
@@ -244,7 +267,7 @@ export function generateTestsFromBank({
           id: q.id,
           questionNumber: idx + 1,
           localQuestionNumber: idx + 1,
-          section: targetSubject,
+          section: targetSecConfig?.name || targetSubject,
           sectionNumber: 1,
           subject: targetSubject,
           topic: q.topic || 'General',
@@ -253,8 +276,8 @@ export function generateTestsFromBank({
           options: (q.options || []).map(o => o.text || o),
           correctOptionIndex: q.correctOptionIndex,
           correctOptionText: q.options?.[q.correctOptionIndex]?.text || '',
-          marks: q.marks || 1,
-          negativeMarks: q.negativeMarks || 0.25,
+          marks: q.marks || correctMarks,
+          negativeMarks: q.negativeMarks !== undefined ? q.negativeMarks : negativeMarks,
           en: {
             text: q.questionText,
             passage: q.passage || null,
@@ -268,29 +291,34 @@ export function generateTestsFromBank({
         };
       });
 
-      const mockId = `mock-${slug(finalExamName)}-${slug(targetSubject)}-sec-${dateSlug}-${testIdx}`;
+      const mockId = `mock_${crypto.randomUUID()}`;
       const secMock = {
         id: mockId,
-        title: `${finalExamName} - ${targetSubject} Sectional Test #${testIdx}`,
+        title: `${finalExamName} - ${targetSecConfig?.name || targetSubject} Sectional Test #${testIdx}`,
         category: finalCategory,
-        exam: 'DSSSB',
+        targetCategories,
+        exam: deriveExamGroup(finalCategory),
         examYear,
         examDate,
         shift,
-        shiftTiming: 'Self-Paced Drill',
+        shiftTiming: `${secDuration} Min Sectional Drill`,
         mockType: 'SECTIONAL',
-        durationMinutes: pattern.durationMinutes || 24,
+        durationMinutes: secDuration,
         totalQuestions: mockQuestions.length,
-        totalMarks: mockQuestions.length,
-        markingScheme: { correct: 1, incorrect: -0.25 },
-        sections: [targetSubject],
+        totalMarks: mockQuestions.length * correctMarks,
+        markingScheme: { correct: correctMarks, incorrect: -Math.abs(negativeMarks) },
+        sections: [targetSecConfig?.name || targetSubject],
         rules: {
           noSectionSwitch: true,
-          sectionalTimer: false,
-          timerMinutes: pattern.durationMinutes || 24
+          sectionalTimer: true,
+          sectionalDurationMinutes: secDuration,
+          timerMinutes: secDuration
         },
+        isPYQ: Boolean(isPYQ),
         isSolved: true,
-        isLive: true,
+        status: 'PENDING_REVIEW',
+        isPublished: false,
+        isLive: false,
         questions: mockQuestions
       };
 

@@ -5,6 +5,7 @@ const SectionConfigSchema = new mongoose.Schema(
     name: { type: String, required: true },
     subject: { type: String, required: true },
     questionCount: { type: Number, required: true },
+    durationMinutes: { type: Number, default: 0 }, // For sectional timer (e.g. 15m for SSC, 20m for Banking)
     subsections: { type: Number, default: 1 } // e.g. 2 means two sequential 20-Q subsections
   },
   { _id: false }
@@ -31,6 +32,11 @@ const ExamPatternSchema = new mongoose.Schema(
       type: [String],
       default: [] // empty means applicable to all or general
     },
+    timerType: {
+      type: String,
+      enum: ['COLLECTIVE', 'SECTIONAL'],
+      default: 'COLLECTIVE'
+    },
     durationMinutes: {
       type: Number,
       default: 120
@@ -43,6 +49,10 @@ const ExamPatternSchema = new mongoose.Schema(
       type: Number,
       default: 200
     },
+    correctMarks: {
+      type: Number,
+      default: 1
+    },
     negativeMarking: {
       type: Number,
       default: 0.25
@@ -50,7 +60,8 @@ const ExamPatternSchema = new mongoose.Schema(
     rules: {
       noSectionSwitch: { type: Boolean, default: true },
       sectionalTimer: { type: Boolean, default: false },
-      subsectionsPerSubject: { type: Number, default: 2 }
+      sectionalDurationMinutes: { type: Number, default: 0 },
+      subsectionsPerSubject: { type: Number, default: 1 }
     },
     sections: [SectionConfigSchema],
     isDefault: {

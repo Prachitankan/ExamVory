@@ -1,8 +1,7 @@
 import jwt from 'jsonwebtoken';
 import { db } from '../models/db.js';
 import { logSecurityAudit } from './security.middleware.js';
-
-const JWT_SECRET = process.env.JWT_SECRET;
+import { getJwtSecret, redactSensitiveText } from '../config/security.js';
 
 /**
  * High-Security Authentication Middleware
@@ -14,7 +13,7 @@ const JWT_SECRET = process.env.JWT_SECRET;
  */
 export const authenticateUser = async (req, res, next) => {
   const clientIp = req.ip || req.socket.remoteAddress || '127.0.0.1';
-
+       
   try {
     const authHeader = req.headers.authorization;
     if (!authHeader || !authHeader.startsWith('Bearer ')) {
@@ -29,7 +28,7 @@ export const authenticateUser = async (req, res, next) => {
     }
 
     // Pin algorithm explicitly to HS256 to prevent algorithm confusion exploits
-    const decoded = jwt.verify(token, JWT_SECRET, {
+    const decoded = jwt.verify(token, getJwtSecret(), {
       algorithms: ['HS256'],
       clockTolerance: 10 // 10 seconds tolerance for clock skew
     });
@@ -58,7 +57,7 @@ export const authenticateUser = async (req, res, next) => {
     req.user = user;
     next();
   } catch (err) {
-    logSecurityAudit('AUTH_TOKEN_FAILED', { ip: clientIp, status: 'INVALID', details: err.message });
+    logSecurityAudit('AUTH_TOKEN_FAILED', { ip: clientIp, status: 'INVALID', details: redactSensitiveText(err.message) });
     if (err.name === 'TokenExpiredError') {
       return res.status(401).json({ error: 'Session expired. Please log in again.' });
     }
@@ -107,7 +106,7 @@ export const optionalAuth = async (req, res, next) => {
     const authHeader = req.headers.authorization;
     if (authHeader && authHeader.startsWith('Bearer ')) {
       const token = authHeader.split(' ')[1];
-      const decoded = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] });
+      const decoded = jwt.verify(token, getJwtSecret(), { algorithms: ['HS256'] });
       const user = await db.findUserById(decoded.id);
       if (user && user.status !== 'suspended') {
         req.user = user;

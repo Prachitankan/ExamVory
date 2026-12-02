@@ -1,30 +1,76 @@
 import crypto from 'crypto';
+import { maskEmail, maskMobile, redactSensitiveText } from '../config/security.js';
 
 /**
  * Security & HTTP Request Hardening Middleware
- * Implements security guidelines issued post-eMudhra PKI incident / CERT-In advisories:
  * 1. Strict HTTP Method & Header verification (blocks method-override and spoofing)
  * 2. High-Grade Transport Security (HSTS with preload, nosniff, anti-clickjacking)
- * 3. Request Correlation ID generation for non-repudiation audit trails
+ * 3. Request Correlation ID generation for non-repudiation & error reference IDs
  * 4. Anti-Replay timestamp validation
- * 5. In-memory Rate Limiting for authentication endpoints
+ * 5. Dual Per-IP AND Per-Account Rate Limiting for signup, login, verification & OTP endpoints
+ * 6. Redacted Security Audit Logger
  */
 
 const ALLOWED_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD']);
 
-// Rate limiting map for auth endpoints
-const rateLimitMap = new Map();
-const RATE_LIMIT_WINDOW_MS = 60 * 1000; // 1 minute
-const MAX_AUTH_ATTEMPTS = 15; // 15 attempts per minute per IP
+// Independent sliding/fixed windows for Per-IP and Per-Account throttling
+const ipRateLimitMap = new Map();
+const accountRateLimitMap = new Map();
+const RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
+const MAX_IP_AUTH_ATTEMPTS = 25;
+const MAX_ACCOUNT_AUTH_ATTEMPTS = 6;
+
+function normalizeAccountIdentifier(req) {
+  const raw =
+    req.body?.email ||
+    req.body?.identifier ||
+    req.body?.mobile ||
+    req.query?.email ||
+    '';
+  if (!raw || typeof raw !== 'string') return '';
+  const trimmed = raw.trim().toLowerCase();
+  const digits = trimmed.replace(/\D/g, '');
+  if (!trimmed.includes('@') && digits.length >= 10) {
+    return digits.slice(-10);
+  }
+  return trimmed;
+}
+
+function getAuthBucketGroup(path) {
+  if (/register|signup/i.test(path)) return 'signup';
+  if (/resend|verify|otp/i.test(path)) return 'otp_verify';
+  return 'login';
+}
+
+function consumeRateSlot(store, key, maxLimit, now) {
+  const record = store.get(key) || { count: 0, resetAt: now + RATE_LIMIT_WINDOW_MS };
+  if (now > record.resetAt) {
+    record.count = 1;
+    record.resetAt = now + RATE_LIMIT_WINDOW_MS;
+  } else {
+    record.count += 1;
+  }
+  store.set(key, record);
+
+  if (store.size > 5000) {
+    for (const [k, val] of store.entries()) {
+      if (now > val.resetAt) store.delete(k);
+    }
+  }
+
+  return {
+    exceeded: record.count > maxLimit,
+    retryAfter: Math.max(1, Math.ceil((record.resetAt - now) / 1000))
+  };
+}
 
 /**
  * 1. Strict HTTP Request Method and Security Headers
  */
 export const enforceSecureHeadersAndMethods = (req, res, next) => {
-  // Method verification
   if (!ALLOWED_METHODS.has(req.method)) {
     return res.status(405).json({
-      error: `Method ${req.method} not allowed. Compliant with safe HTTP guidelines.`
+      error: 'HTTP method not allowed.'
     });
   }
 
@@ -35,12 +81,12 @@ export const enforceSecureHeadersAndMethods = (req, res, next) => {
     });
   }
 
-  // 128-bit Cryptographic Request ID for audit logging (Non-repudiation)
-  const requestId = req.headers['x-request-id'] || crypto.randomUUID();
+  // Always server-generate a high-entropy 128-bit UUID Request/Reference ID
+  const requestId = crypto.randomUUID();
   req.id = requestId;
   res.setHeader('X-Request-Id', requestId);
 
-  // Defense-in-depth Security Headers (HSTS, Anti-sniffing, Anti-clickjacking)
+  // Defense-in-depth Security Headers
   res.setHeader('Strict-Transport-Security', 'max-age=63072000; includeSubDomains; preload');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
@@ -55,43 +101,45 @@ export const enforceSecureHeadersAndMethods = (req, res, next) => {
 };
 
 /**
- * 2. In-Memory Adaptive Rate Limiter for Authentication & OTP Endpoints
+ * 2. Dual Per-IP & Per-Account Rate Limiter for Signup, Login, Verification & OTP Endpoints
  */
 export const authRateLimiter = (req, res, next) => {
-  // Only apply to auth mutations (register, login, verify-otp, resend-otp)
-  const isAuthMutation = req.path.startsWith('/auth') && req.method === 'POST';
-  if (!isAuthMutation) {
+  const isProtectedAuthRoute =
+    req.path.startsWith('/auth') &&
+    ['POST', 'GET'].includes(req.method) &&
+    req.path !== '/auth/me';
+
+  if (!isProtectedAuthRoute) {
     return next();
   }
 
-  const clientIp = req.ip || req.headers['x-forwarded-for'] || req.socket.remoteAddress || '127.0.0.1';
   const now = Date.now();
+  const bucketGroup = getAuthBucketGroup(req.path);
+  const clientIp = req.ip || req.socket?.remoteAddress || 'unknown';
+  const ipKey = `ip:${bucketGroup}:${clientIp}`;
 
-  const record = rateLimitMap.get(clientIp) || { count: 0, resetAt: now + RATE_LIMIT_WINDOW_MS };
-
-  if (now > record.resetAt) {
-    record.count = 1;
-    record.resetAt = now + RATE_LIMIT_WINDOW_MS;
-  } else {
-    record.count += 1;
-  }
-
-  rateLimitMap.set(clientIp, record);
-
-  // Clean old entries periodically
-  if (rateLimitMap.size > 5000) {
-    for (const [key, val] of rateLimitMap.entries()) {
-      if (now > val.resetAt) rateLimitMap.delete(key);
-    }
-  }
-
-  if (record.count > MAX_AUTH_ATTEMPTS) {
-    const retryAfter = Math.ceil((record.resetAt - now) / 1000);
-    res.setHeader('Retry-After', retryAfter);
+  const ipStatus = consumeRateSlot(ipRateLimitMap, ipKey, MAX_IP_AUTH_ATTEMPTS, now);
+  if (ipStatus.exceeded) {
+    res.setHeader('Retry-After', ipStatus.retryAfter);
     return res.status(429).json({
-      error: `Too many authentication attempts. In accordance with security guidelines, please wait ${retryAfter} seconds before trying again.`,
-      retryAfterSeconds: retryAfter
+      error: `Too many requests from this IP. Please wait ${ipStatus.retryAfter} seconds before trying again.`,
+      retryAfterSeconds: ipStatus.retryAfter,
+      referenceId: req.id
     });
+  }
+
+  const accountId = normalizeAccountIdentifier(req);
+  if (accountId) {
+    const acctKey = `acct:${bucketGroup}:${accountId}`;
+    const acctStatus = consumeRateSlot(accountRateLimitMap, acctKey, MAX_ACCOUNT_AUTH_ATTEMPTS, now);
+    if (acctStatus.exceeded) {
+      res.setHeader('Retry-After', acctStatus.retryAfter);
+      return res.status(429).json({
+        error: `Too many attempts for this account. Please wait ${acctStatus.retryAfter} seconds before trying again.`,
+        retryAfterSeconds: acctStatus.retryAfter,
+        referenceId: req.id
+      });
+    }
   }
 
   next();
@@ -99,18 +147,17 @@ export const authRateLimiter = (req, res, next) => {
 
 /**
  * 3. Anti-Replay Timestamp Validator
- * If the client provides an X-Request-Timestamp header, verify it is within a valid freshness window (5 min)
  */
 export const antiReplayValidator = (req, res, next) => {
   const clientTimestamp = req.headers['x-request-timestamp'];
   if (clientTimestamp) {
     const timeNum = parseInt(clientTimestamp, 10);
     const now = Date.now();
-    const allowedDrift = 5 * 60 * 1000; // 5 minutes
+    const allowedDrift = 5 * 60 * 1000;
 
     if (isNaN(timeNum) || Math.abs(now - timeNum) > allowedDrift) {
       return res.status(400).json({
-        error: 'Request timestamp expired or outside permitted drift window. Replay protection active.'
+        error: 'Request timestamp expired or outside permitted drift window.'
       });
     }
   }
@@ -118,9 +165,15 @@ export const antiReplayValidator = (req, res, next) => {
 };
 
 /**
- * 4. Audit Logger for Authentication Events
+ * 4. Redacted Audit Logger for Authentication & Security Events
  */
-export const logSecurityAudit = (event, { userId, email, mobile, ip, status, details = '' }) => {
+export const logSecurityAudit = (event, { userId, email, mobile, ip, status, details = '' } = {}) => {
   const timestamp = new Date().toISOString();
-  console.log(`[SECURITY AUDIT] ${timestamp} | EVENT: ${event} | USER: ${email || mobile || userId || 'Anonymous'} | IP: ${ip} | STATUS: ${status} ${details ? '| ' + details : ''}`);
+  const safeActor = email
+    ? maskEmail(email)
+    : mobile
+      ? maskMobile(mobile)
+      : (userId || 'Anonymous');
+  const safeDetails = details ? `| ${redactSensitiveText(details)}` : '';
+  console.log(`[SECURITY AUDIT] ${timestamp} | EVENT: ${event} | USER: ${safeActor} | IP: ${ip || 'unknown'} | STATUS: ${status} ${safeDetails}`);
 };

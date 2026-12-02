@@ -58,39 +58,6 @@ export default function RankCalculatorPage() {
     }
   };
 
-  const handleLoadPreset = async (presetKey) => {
-    setError('');
-    setLoading(true);
-    let sampleUrl = '';
-    if (presetKey === 'aso') {
-      sampleUrl = 'https://dsssb.digialm.com//per/g01/pub/1258/touchstone/AssessmentQPHTMLMode1//1258O2420/1258O2420S1D4912/17078912389100.html';
-      setUrl(sampleUrl);
-    } else if (presetKey === 'tgt_cs') {
-      sampleUrl = 'https://dsssb.digialm.com//per/g01/pub/1258/touchstone/AssessmentQPHTMLMode1//1258O2415/1258O2415S2D8110/17004819201990.html';
-      setUrl(sampleUrl);
-    } else if (presetKey === 'mts') {
-      sampleUrl = 'https://dsssb.digialm.com//per/g01/pub/1258/touchstone/AssessmentQPHTMLMode1//1258O2430/1258O2430S1D1092/17059102481090.html';
-      setUrl(sampleUrl);
-    }
-
-    try {
-      const data = await fetchApi('/calculator/rank', {
-        method: 'POST',
-        body: JSON.stringify({
-          samplePreset: presetKey,
-          category
-        })
-      });
-      if (data.success) {
-        setResult(data.data);
-      }
-    } catch (err) {
-      setError(err.message || 'Failed to load sample response.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
   return (
     <div className="section">
       <div className="container">
@@ -177,36 +144,6 @@ export default function RankCalculatorPage() {
               <span>{loading ? 'Parsing Exam Response Sheet...' : 'Calculate My Marks & Rank →'}</span>
             </button>
           </form>
-
-          {/* Preset Buttons for instant demo */}
-          <div style={{ marginTop: 24, paddingTop: 18, borderTop: '1px solid var(--border-subtle)' }}>
-            <span style={{ fontSize: '0.82rem', color: 'var(--text-muted)', display: 'block', marginBottom: 10, textAlign: 'center' }}>
-              ⚡ Don't have a URL right now? Load a 1-click official sample response:
-            </span>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'center' }}>
-              <button
-                type="button"
-                onClick={() => handleLoadPreset('aso')}
-                className="btn btn-soft btn-sm"
-              >
-                DSSSB ASO 2026 Sample
-              </button>
-              <button
-                type="button"
-                onClick={() => handleLoadPreset('tgt_cs')}
-                className="btn btn-soft btn-sm"
-              >
-                DSSSB TGT CS 2025 Sample
-              </button>
-              <button
-                type="button"
-                onClick={() => handleLoadPreset('mts')}
-                className="btn btn-soft btn-sm"
-              >
-                DSSSB MTS 2026 Sample
-              </button>
-            </div>
-          </div>
         </div>
 
         {/* Results Presentation */}
@@ -261,20 +198,24 @@ export default function RankCalculatorPage() {
                 <div style={{ background: '#f8fafc', padding: 18, borderRadius: 16, border: '1px solid var(--border-subtle)' }}>
                   <span className="metric-label">All-India Rank</span>
                   <div style={{ fontSize: '2.2rem', fontWeight: 900, color: '#059669', fontFamily: 'Outfit' }}>
-                    #{result.estimatedRankOverall}
+                    {result.estimatedRankOverall === 'N/A' ? 'N/A' : `#${result.estimatedRankOverall}`}
                   </div>
                   <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
-                    of {result.totalCandidatesInPool?.toLocaleString()}
+                    {result.totalCandidatesInPool > 0
+                      ? `of ${result.totalCandidatesInPool?.toLocaleString()}`
+                      : 'Based on uploaded sheet'}
                   </span>
                 </div>
 
                 <div style={{ background: '#f8fafc', padding: 18, borderRadius: 16, border: '1px solid var(--border-subtle)' }}>
                   <span className="metric-label">Category Rank ({result.category})</span>
                   <div style={{ fontSize: '2.2rem', fontWeight: 900, color: '#7c3aed', fontFamily: 'Outfit' }}>
-                    #{result.estimatedRankCategory}
+                    {result.estimatedRankCategory === 'N/A' ? 'N/A' : `#${result.estimatedRankCategory}`}
                   </div>
                   <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
-                    Cutoff ~{result.expectedCutoff}
+                    {result.expectedCutoff === 'N/A'
+                      ? 'Direct Answer Key Check'
+                      : `Cutoff ~${result.expectedCutoff}`}
                   </span>
                 </div>
               </div>

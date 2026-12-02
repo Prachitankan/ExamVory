@@ -1,13 +1,6 @@
+import crypto from 'crypto';
 import mongoose from 'mongoose';
-import {
-  initialUsers,
-  initialMocks,
-  initialQuestions,
-  initialReviews,
-  initialStories,
-  initialSubmissions,
-  DSSSB_CATEGORIES
-} from '../data/initialData.js';
+import bcrypt from 'bcryptjs';
 import { UserModel } from './User.model.js';
 import { PendingRegistrationModel } from './PendingRegistration.model.js';
 import { AttemptModel } from './Attempt.model.js';
@@ -16,120 +9,109 @@ import { ReviewModel, StoryModel, SubmissionModel } from './Extra.models.js';
 import { QuestionModel } from './Question.model.js';
 import { ExamPatternModel } from './ExamPattern.model.js';
 import { normalizeMobile } from '../utils/validators.js';
-import { findRedundantMock, normalizeCanonicalUrl } from '../utils/deduplication.js';
+import { findRedundantMock, normalizeCanonicalUrl, extractQuestionSignatures } from '../utils/deduplication.js';
+
+const stripMongoMeta = (doc) => {
+  if (!doc) return null;
+  const { _id, __v, ...rest } = doc;
+  return { ...rest, id: doc.id || String(_id) };
+};
 
 export const DEFAULT_EXAM_PATTERNS = [
   {
-    id: 'pattern_dsssb_200',
-    name: 'DSSSB Combined Tier-1 (200 Questions)',
+    id: 'pattern_dsssb_standard',
+    name: 'DSSSB Combined Examination (200 Questions - 2 Hours)',
     examType: 'DSSSB',
     targetCategories: [
       'Assistant Section Officer (ASO)',
       'DASS Grade II / IV (LDC / Jr. Assistant)',
       'Patwari / Head Clerk',
+      'TGT (Trained Graduate Teacher)',
+      'PGT (Post Graduate Teacher)',
+      'PRT / Nursery Teacher (Primary)',
+      'Warder / Matron (Prisons)',
+      'Multi Tasking Staff (MTS)',
+      'Special Education Teacher',
       'Welfare Officer / Probation Officer'
     ],
+    timerType: 'COLLECTIVE',
     durationMinutes: 120,
     totalQuestions: 200,
     totalMarks: 200,
+    correctMarks: 1,
     negativeMarking: 0.25,
     rules: {
       noSectionSwitch: true,
       sectionalTimer: false,
+      sectionalDurationMinutes: 0,
       subsectionsPerSubject: 2
     },
     sections: [
-      { name: 'General Awareness', subject: 'General Awareness', questionCount: 40, subsections: 2 },
-      { name: 'General Intelligence and Reasoning Ability', subject: 'General Intelligence and Reasoning Ability', questionCount: 40, subsections: 2 },
-      { name: 'Arithmetical and Numerical Ability', subject: 'Arithmetical and Numerical Ability', questionCount: 40, subsections: 2 },
-      { name: 'Test of Hindi Language and Comprehension', subject: 'Hindi Language and Comprehension', questionCount: 40, subsections: 2 },
-      { name: 'Test of English Language and Comprehension', subject: 'English Language and Comprehension', questionCount: 40, subsections: 2 }
+      { name: 'General Awareness', subject: 'General Awareness', questionCount: 40, durationMinutes: 0, subsections: 2 },
+      { name: 'General Intelligence and Reasoning Ability', subject: 'General Intelligence and Reasoning Ability', questionCount: 40, durationMinutes: 0, subsections: 2 },
+      { name: 'Arithmetical and Numerical Ability', subject: 'Arithmetical and Numerical Ability', questionCount: 40, durationMinutes: 0, subsections: 2 },
+      { name: 'Test of English Language and Comprehension', subject: 'English Language and Comprehension', questionCount: 40, durationMinutes: 0, subsections: 2 },
+      { name: 'Test of Hindi Language and Comprehension', subject: 'Hindi Language and Comprehension', questionCount: 40, durationMinutes: 0, subsections: 2 }
     ],
     isDefault: true
   },
   {
-    id: 'pattern_dsssb_100',
-    name: 'DSSSB Single Tier (100 Questions)',
-    examType: 'DSSSB',
-    targetCategories: [
-      'Multi Tasking Staff (MTS)',
-      'Warder / Matron (Prisons)'
-    ],
-    durationMinutes: 60,
-    totalQuestions: 100,
-    totalMarks: 100,
-    negativeMarking: 0.25,
-    rules: {
-      noSectionSwitch: true,
-      sectionalTimer: false,
-      subsectionsPerSubject: 1
-    },
-    sections: [
-      { name: 'General Awareness', subject: 'General Awareness', questionCount: 20, subsections: 1 },
-      { name: 'General Intelligence and Reasoning Ability', subject: 'General Intelligence and Reasoning Ability', questionCount: 20, subsections: 1 },
-      { name: 'Arithmetical and Numerical Ability', subject: 'Arithmetical and Numerical Ability', questionCount: 20, subsections: 1 },
-      { name: 'Test of Hindi Language and Comprehension', subject: 'Hindi Language and Comprehension', questionCount: 20, subsections: 1 },
-      { name: 'Test of English Language and Comprehension', subject: 'English Language and Comprehension', questionCount: 20, subsections: 1 }
-    ],
-    isDefault: false
-  },
-  {
-    id: 'pattern_sectional_drill_40',
-    name: 'Sectional Mastery Drill (40 Questions)',
-    examType: 'DSSSB',
-    targetCategories: [],
-    durationMinutes: 24,
-    totalQuestions: 40,
-    totalMarks: 40,
-    negativeMarking: 0.25,
-    rules: {
-      noSectionSwitch: true,
-      sectionalTimer: false,
-      subsectionsPerSubject: 2
-    },
-    sections: [
-      { name: 'Single Subject Drill', subject: 'Arithmetical and Numerical Ability', questionCount: 40, subsections: 2 }
-    ],
-    isDefault: false
-  },
-  {
-    id: 'pattern_sectional_drill_20',
-    name: 'Speed Booster Drill (20 Questions)',
-    examType: 'DSSSB',
-    targetCategories: [],
-    durationMinutes: 12,
-    totalQuestions: 20,
-    totalMarks: 20,
-    negativeMarking: 0.25,
-    rules: {
-      noSectionSwitch: true,
-      sectionalTimer: false,
-      subsectionsPerSubject: 1
-    },
-    sections: [
-      { name: 'Speed Drill', subject: 'General Intelligence and Reasoning Ability', questionCount: 20, subsections: 1 }
-    ],
-    isDefault: false
-  },
-  {
-    id: 'pattern_ssc_cgl_tier1',
-    name: 'SSC CGL Tier-1 Pattern (100 Questions)',
+    id: 'pattern_ssc_standard',
+    name: 'SSC Tier-1 Combined Examination (100 Questions - 1 Hour)',
     examType: 'SSC',
-    targetCategories: ['SSC CGL', 'SSC CHSL'],
+    targetCategories: [
+      'SSC CGL (Combined Graduate Level)',
+      'SSC CHSL (10+2 Combined Higher Secondary)',
+      'SSC MTS & Havaldar',
+      'SSC CPO (Sub-Inspector in DP & CAPF)',
+      'SSC GD Constable'
+    ],
+    timerType: 'SECTIONAL',
     durationMinutes: 60,
     totalQuestions: 100,
     totalMarks: 200,
+    correctMarks: 2,
     negativeMarking: 0.50,
     rules: {
-      noSectionSwitch: false,
-      sectionalTimer: false,
+      noSectionSwitch: true,
+      sectionalTimer: true,
+      sectionalDurationMinutes: 15,
       subsectionsPerSubject: 1
     },
     sections: [
-      { name: 'General Intelligence and Reasoning', subject: 'General Intelligence and Reasoning Ability', questionCount: 25, subsections: 1 },
-      { name: 'General Awareness', subject: 'General Awareness', questionCount: 25, subsections: 1 },
-      { name: 'Quantitative Aptitude', subject: 'Arithmetical and Numerical Ability', questionCount: 25, subsections: 1 },
-      { name: 'English Comprehension', subject: 'English Language and Comprehension', questionCount: 25, subsections: 1 }
+      { name: 'General Intelligence & Reasoning', subject: 'General Intelligence and Reasoning Ability', questionCount: 25, durationMinutes: 15, subsections: 1 },
+      { name: 'Quantitative Aptitude', subject: 'Arithmetical and Numerical Ability', questionCount: 25, durationMinutes: 15, subsections: 1 },
+      { name: 'General Awareness / GK', subject: 'General Awareness', questionCount: 25, durationMinutes: 15, subsections: 1 },
+      { name: 'English Comprehension', subject: 'English Language and Comprehension', questionCount: 25, durationMinutes: 15, subsections: 1 }
+    ],
+    isDefault: false
+  },
+  {
+    id: 'pattern_banking_standard',
+    name: 'Banking Preliminary Examination (IBPS / SBI - 100 Questions - 1 Hour)',
+    examType: 'BANKING',
+    targetCategories: [
+      'IBPS PO / Management Trainee',
+      'IBPS Clerk (Clerical Cadre)',
+      'SBI PO (State Bank of India)',
+      'SBI Clerk (Junior Associate)'
+    ],
+    timerType: 'SECTIONAL',
+    durationMinutes: 60,
+    totalQuestions: 100,
+    totalMarks: 100,
+    correctMarks: 1,
+    negativeMarking: 0.25,
+    rules: {
+      noSectionSwitch: true,
+      sectionalTimer: true,
+      sectionalDurationMinutes: 20,
+      subsectionsPerSubject: 1
+    },
+    sections: [
+      { name: 'Quantitative Aptitude', subject: 'Arithmetical and Numerical Ability', questionCount: 35, durationMinutes: 20, subsections: 1 },
+      { name: 'Reasoning Ability', subject: 'General Intelligence and Reasoning Ability', questionCount: 35, durationMinutes: 20, subsections: 1 },
+      { name: 'English Language', subject: 'English Language and Comprehension', questionCount: 30, durationMinutes: 20, subsections: 1 }
     ],
     isDefault: false
   }
@@ -158,71 +140,49 @@ class MongoDataStore {
     try {
       console.log('[MongoDataStore] Checking MongoDB collections for initialization...');
 
-      // 1. Seed Users (ensure Admin and Candidate exist)
-      const userCount = await UserModel.countDocuments();
-      if (userCount === 0) {
-        console.log('[MongoDataStore] Seeding initial users into MongoDB...');
-        for (const u of initialUsers) {
+      // 1. Optional Admin bootstrap strictly from environment variables (never hardcoded)
+      const adminCount = await UserModel.countDocuments({ role: 'admin' });
+      if (adminCount === 0) {
+        const envAdminEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase();
+        const envAdminPassword = process.env.ADMIN_PASSWORD;
+        if (envAdminEmail && envAdminPassword && envAdminPassword.length >= 12) {
+          const passwordHash = await bcrypt.hash(envAdminPassword, 12);
           await UserModel.findOneAndUpdate(
-            { email: u.email.toLowerCase() },
-            { $setOnInsert: u },
+            { email: envAdminEmail },
+            {
+              $setOnInsert: {
+                id: 'usr_admin_1',
+                name: 'Study Nation Admin',
+                email: envAdminEmail,
+                passwordHash,
+                role: 'admin',
+                targetExam: 'All Government Exams',
+                avatar: 'SN',
+                status: 'active',
+                isEmailVerified: true,
+                isMobileVerified: true
+              }
+            },
             { upsert: true, returnDocument: 'after' }
           );
-        }
-      } else {
-        // Ensure admin user exists in MongoDB
-        const admin = await UserModel.findOne({ email: 'admin@freemockmaster.com' });
-        if (!admin) {
-          await UserModel.create(initialUsers[0]);
+          console.log(`[MongoDataStore] Provisioned admin account from environment for ${envAdminEmail}`);
+        } else {
+          console.warn('[MongoDataStore] No admin user found in DB. Set ADMIN_EMAIL & ADMIN_PASSWORD or run admin provisioning.');
         }
       }
 
-      // 2. Mocks collection: No hardcoded mocks seeded; populated via Admin PDF upload & publish
-      const mockCount = await MockModel.countDocuments();
-      console.log(`[MongoDataStore] Active mock tests in database: ${mockCount}`);
-
-      // 3. Seed Reviews into ReviewModel
-      const reviewCount = await ReviewModel.countDocuments();
-      if (reviewCount === 0) {
-        console.log('[MongoDataStore] Seeding initial reviews into MongoDB...');
-        for (const r of initialReviews) {
-          await ReviewModel.create(r);
-        }
-      }
-
-      // 4. Seed Stories into StoryModel
-      const storyCount = await StoryModel.countDocuments();
-      if (storyCount === 0) {
-        console.log('[MongoDataStore] Seeding success stories into MongoDB...');
-        for (const s of initialStories) {
-          await StoryModel.create(s);
-        }
-      }
-
-      // 5. Seed Submissions into SubmissionModel
-      const subCount = await SubmissionModel.countDocuments();
-      if (subCount === 0) {
-        console.log('[MongoDataStore] Seeding submissions into MongoDB...');
-        for (const sub of initialSubmissions) {
-          await SubmissionModel.create(sub);
-        }
-      }
-
-      // 6. Seed Exam Patterns into ExamPatternModel
-      const patternCount = await ExamPatternModel.countDocuments();
-      if (patternCount === 0) {
-        console.log('[MongoDataStore] Seeding initial exam patterns into MongoDB...');
-        for (const p of DEFAULT_EXAM_PATTERNS) {
-          await ExamPatternModel.findOneAndUpdate(
-            { id: p.id },
-            { $setOnInsert: p },
-            { upsert: true }
-          );
-        }
+      // 2. Sync Official Exam Patterns into ExamPatternModel
+      console.log('[MongoDataStore] Syncing official exam patterns (DSSSB, SSC, Banking)...');
+      for (const p of DEFAULT_EXAM_PATTERNS) {
+        await ExamPatternModel.findOneAndUpdate(
+          { id: p.id },
+          { $set: p },
+          { upsert: true }
+        );
       }
 
       this.isSeeded = true;
-      console.log('✅ [MongoDataStore] MongoDB collections verified and seeded successfully.');
+      console.log('✅ [MongoDataStore] MongoDB collections verified successfully.');
     } catch (err) {
       console.error('[MongoDataStore] Error during MongoDB initialization:', err);
     }
@@ -270,18 +230,18 @@ class MongoDataStore {
   }
 
   // --- Users ---
-  async findUserByEmail(email) {
+  async findUserByEmail(email, { includePasswordHash = false } = {}) {
     if (!email) return null;
     const cleanEmail = email.trim().toLowerCase();
     const doc = await UserModel.findOne({ email: cleanEmail }).lean();
-    return this.formatUserDoc(doc);
+    return this.formatUserDoc(doc, { includePasswordHash });
   }
 
-  async findUserByMobile(mobile) {
+  async findUserByMobile(mobile, { includePasswordHash = false } = {}) {
     if (!mobile) return null;
     const cleanMobile = normalizeMobile(mobile);
     const doc = await UserModel.findOne({ mobile: cleanMobile }).lean();
-    return this.formatUserDoc(doc);
+    return this.formatUserDoc(doc, { includePasswordHash });
   }
 
   async findUserById(id) {
@@ -298,7 +258,7 @@ class MongoDataStore {
 
   async createUser(userData) {
     const newUser = {
-      id: userData.id || `usr_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`,
+      id: userData.id || `usr_${crypto.randomUUID()}`,
       name: userData.name,
       email: userData.email.toLowerCase().trim(),
       mobile: normalizeMobile(userData.mobile),
@@ -343,6 +303,7 @@ class MongoDataStore {
     }
     const total = await UserModel.countDocuments(query);
     const docs = await UserModel.find(query)
+      .select('-passwordHash -emailVerificationToken -emailVerificationExpiresAt -lastLoginIp -__v')
       .sort({ createdAt: -1 })
       .skip((page - 1) * limit)
       .limit(limit)
@@ -359,36 +320,35 @@ class MongoDataStore {
     };
   }
 
-  formatUserDoc(doc) {
+  formatUserDoc(doc, { includePasswordHash = false } = {}) {
     if (!doc) return null;
-    return {
+    const formatted = {
       id: doc.id || String(doc._id),
-      _id: String(doc._id),
       name: doc.name,
       email: doc.email,
       mobile: doc.mobile || '',
-      passwordHash: doc.passwordHash,
       role: doc.role || 'candidate',
-      targetExam: doc.targetExam || 'Assistant Section Officer (ASO)',
-      avatar: doc.avatar || 'CA',
+      targetExam: doc.targetExam || 'All Government Exams',
+      avatar: doc.avatar || 'SN',
       status: doc.status || 'active',
       isEmailVerified: Boolean(doc.isEmailVerified),
       isMobileVerified: Boolean(doc.isMobileVerified),
-      emailVerificationToken: doc.emailVerificationToken || null,
-      emailVerificationExpiresAt: doc.emailVerificationExpiresAt || null,
       lastLoginAt: doc.lastLoginAt,
-      lastLoginIp: doc.lastLoginIp,
       loginCount: doc.loginCount || 0,
       createdAt: doc.createdAt,
       updatedAt: doc.updatedAt
     };
+    if (includePasswordHash && doc.passwordHash) {
+      formatted.passwordHash = doc.passwordHash;
+    }
+    return formatted;
   }
 
   // --- Attempts & Streak Engine ---
   async recordAttempt(attemptData) {
     const attempt = {
-      id: attemptData.id || `att_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`,
-      userId: attemptData.userId || 'usr_cand_1',
+      id: attemptData.id || `att_${crypto.randomUUID()}`,
+      userId: attemptData.userId || 'anonymous',
       userEmail: attemptData.userEmail || '',
       userName: attemptData.userName || 'Candidate',
       mockId: attemptData.mockId,
@@ -620,50 +580,175 @@ class MongoDataStore {
   }
 
   // --- Mocks ---
-  async getMocks({ category, examYear, shift, letter, search, type } = {}) {
-    const query = {};
+  isMockPublished(mock) {
+    if (!mock) return false;
+    return mock.status !== 'PENDING_REVIEW' && mock.status !== 'REJECTED' && mock.isPublished !== false;
+  }
+
+  evaluateQuestionFlags(q) {
+    const flags = [];
+    const text = String(q?.en?.text || q?.text || q?.questionText || '').trim();
+    const rawOpts = q?.en?.options || q?.options || [];
+    const opts = Array.isArray(rawOpts) ? rawOpts.map(o => String(typeof o === 'string' ? o : (o?.text || '')).trim()) : [];
+
+    if (text.length < 10) flags.push('Short question text');
+    if (opts.length < 4) flags.push('Missing options (<4)');
+    if (opts.some(o => !o || /^Option\s*[1-4]$/i.test(o))) flags.push('Placeholder/empty option');
+    const uniqueOpts = new Set(opts.filter(Boolean).map(o => o.toLowerCase()));
+    if (opts.length >= 4 && uniqueOpts.size < 4) flags.push('Duplicate options');
+    const ansIdx = Number(q?.correctOptionIndex);
+    if (Number.isNaN(ansIdx) || ansIdx < 0 || ansIdx > 3) flags.push('Invalid answer key');
+    return flags;
+  }
+
+  async getMocks({ category, examYear, shift, letter, search, type, status, includeUnpublished = false, summaryOnly = false } = {}) {
+    const andConditions = [];
+
+    if (!includeUnpublished) {
+      andConditions.push(
+        { status: { $nin: ['PENDING_REVIEW', 'REJECTED'] } },
+        { isPublished: { $ne: false } }
+      );
+    } else if (status && status !== 'ALL') {
+      if (status === 'PENDING_REVIEW') {
+        andConditions.push({ $or: [{ status: 'PENDING_REVIEW' }, { isPublished: false }] });
+      } else if (status === 'PUBLISHED') {
+        andConditions.push(
+          { status: { $nin: ['PENDING_REVIEW', 'REJECTED'] } },
+          { isPublished: { $ne: false } }
+        );
+      } else {
+        andConditions.push({ status });
+      }
+    }
 
     if (category && category !== 'ALL') {
-      query.category = { $regex: new RegExp(`^${category}$`, 'i') };
+      const catRegex = { $regex: new RegExp(`^${category.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') };
+      andConditions.push({
+        $or: [
+          { category: catRegex },
+          { targetCategories: { $elemMatch: catRegex } }
+        ]
+      });
     }
 
     if (type && type !== 'ALL') {
       if (type === 'FULL') {
-        query.mockType = 'FULL';
+        andConditions.push({ mockType: 'FULL' });
       } else if (type === 'SECTIONAL') {
-        query.mockType = 'SECTIONAL';
+        andConditions.push({ mockType: 'SECTIONAL' });
       } else if (type === 'SOLVED') {
-        query.isSolved = true;
+        andConditions.push({ isSolved: true });
       }
     }
 
     if (examYear && examYear !== 'ALL') {
-      query.examYear = Number(examYear);
+      andConditions.push({ examYear: Number(examYear) });
     }
 
     if (shift && shift !== 'ALL') {
-      query.$or = [
-        { shift: { $regex: shift, $options: 'i' } },
-        { shiftTiming: shift }
-      ];
+      andConditions.push({
+        $or: [
+          { shift: { $regex: shift, $options: 'i' } },
+          { shiftTiming: shift }
+        ]
+      });
     }
 
     if (search && search.trim()) {
       const q = search.trim();
       const searchRegex = { $regex: q, $options: 'i' };
-      query.$or = [
-        { title: searchRegex },
-        { category: searchRegex }
-      ];
+      andConditions.push({
+        $or: [
+          { title: searchRegex },
+          { category: searchRegex },
+          { shift: searchRegex }
+        ]
+      });
     }
 
-    const docs = await MockModel.find(query).lean();
-    return docs.map(d => ({ ...d, id: d.id || String(d._id) }));
+    const query = andConditions.length > 0 ? { $and: andConditions } : {};
+    let findCursor = MockModel.find(query);
+    if (summaryOnly) {
+      findCursor = findCursor.select('-questions -questionSignatures -fileHash -sourceUrl -slotKey -verifiedBy -batchId -__v');
+    }
+    const docs = await findCursor.sort({ createdAt: -1 }).lean();
+    return docs.map(d => {
+      const clean = stripMongoMeta(d);
+      return {
+        ...clean,
+        isPublished: this.isMockPublished(d),
+        status: this.isMockPublished(d) ? 'PUBLISHED' : (d.status || 'PENDING_REVIEW')
+      };
+    });
+  }
+
+  async getAdminMocksSummary({ status = 'ALL', category = 'ALL', type = 'ALL', search = '' } = {}) {
+    const allDocs = await MockModel.find({}).sort({ createdAt: -1 }).lean();
+
+    let pendingCount = 0;
+    let publishedCount = 0;
+
+    const summarized = allDocs.map(d => {
+      const published = this.isMockPublished(d);
+      const resolvedStatus = published ? 'PUBLISHED' : (d.status || 'PENDING_REVIEW');
+      if (published) publishedCount++;
+      else pendingCount++;
+
+      const qs = Array.isArray(d.questions) ? d.questions : [];
+      let flaggedCount = 0;
+      for (const q of qs) {
+        if (this.evaluateQuestionFlags(q).length > 0) flaggedCount++;
+      }
+
+      const { questions, questionSignatures, ...rest } = d;
+      return {
+        ...rest,
+        id: d.id || String(d._id),
+        status: resolvedStatus,
+        isPublished: published,
+        totalQuestions: d.totalQuestions || qs.length,
+        flaggedCount
+      };
+    });
+
+    const filtered = summarized.filter(m => {
+      if (status && status !== 'ALL' && m.status !== status) return false;
+      if (type && type !== 'ALL' && m.mockType !== type) return false;
+      if (category && category !== 'ALL') {
+        const cLow = category.toLowerCase();
+        const matchesCat = (m.category || '').toLowerCase() === cLow ||
+          (Array.isArray(m.targetCategories) && m.targetCategories.some(tc => tc.toLowerCase() === cLow));
+        if (!matchesCat) return false;
+      }
+      if (search && search.trim()) {
+        const s = search.trim().toLowerCase();
+        const hay = `${m.title || ''} ${m.category || ''} ${m.shift || ''} ${m.examDate || ''}`.toLowerCase();
+        if (!hay.includes(s)) return false;
+      }
+      return true;
+    });
+
+    return {
+      mocks: filtered,
+      counts: {
+        all: allDocs.length,
+        pending: pendingCount,
+        published: publishedCount
+      }
+    };
   }
 
   async getMockById(id) {
-    const doc = await MockModel.findOne({ id }).lean();
-    return doc ? { ...doc, id: doc.id || String(doc._id) } : null;
+    const doc = await MockModel.findOne(buildIdFilter(id)).lean();
+    if (!doc) return null;
+    const published = this.isMockPublished(doc);
+    return {
+      ...doc,
+      id: doc.id || String(doc._id),
+      isPublished: published,
+      status: published ? 'PUBLISHED' : (doc.status || 'PENDING_REVIEW')
+    };
   }
 
   // --- Redundancy & Duplicate Mock Check ---
@@ -693,146 +778,130 @@ class MongoDataStore {
       { $set: mockData },
       { upsert: true, returnDocument: 'after' }
     ).lean();
-    return { ...doc, id: doc.id || String(doc._id) };
+    const published = this.isMockPublished(doc);
+    return {
+      ...doc,
+      id: doc.id || String(doc._id),
+      isPublished: published,
+      status: published ? 'PUBLISHED' : (doc.status || 'PENDING_REVIEW')
+    };
+  }
+
+  async updateMock(id, updates) {
+    const doc = await MockModel.findOneAndUpdate(
+      buildIdFilter(id),
+      { $set: updates },
+      { returnDocument: 'after' }
+    ).lean();
+    if (!doc) return null;
+    const published = this.isMockPublished(doc);
+    return {
+      ...doc,
+      id: doc.id || String(doc._id),
+      isPublished: published,
+      status: published ? 'PUBLISHED' : (doc.status || 'PENDING_REVIEW')
+    };
+  }
+
+  async approveMock(id, adminIdentity = 'Admin') {
+    return await this.updateMock(id, {
+      status: 'PUBLISHED',
+      isPublished: true,
+      isLive: true,
+      verifiedAt: new Date(),
+      verifiedBy: adminIdentity
+    });
+  }
+
+  async approveBulkMocks({ mockIds = [], approveAllPending = false } = {}, adminIdentity = 'Admin') {
+    const filter = approveAllPending
+      ? { $or: [{ status: 'PENDING_REVIEW' }, { isPublished: false }] }
+      : { id: { $in: mockIds } };
+
+    const res = await MockModel.updateMany(filter, {
+      $set: {
+        status: 'PUBLISHED',
+        isPublished: true,
+        isLive: true,
+        verifiedAt: new Date(),
+        verifiedBy: adminIdentity
+      }
+    });
+    return { modifiedCount: res.modifiedCount || 0 };
+  }
+
+  async unpublishMock(id) {
+    return await this.updateMock(id, {
+      status: 'PENDING_REVIEW',
+      isPublished: false,
+      isLive: false,
+      verifiedAt: null,
+      verifiedBy: null
+    });
   }
 
   async createMock(mockData, questions = []) {
+    const qList = (questions && questions.length > 0) ? questions : (mockData.questions || []);
     const fullData = {
+      attemptsFull: 0,
+      attemptsSectional: 0,
+      isSolved: true,
+      status: mockData.status || 'PENDING_REVIEW',
+      isPublished: mockData.isPublished !== undefined ? Boolean(mockData.isPublished) : false,
+      isLive: mockData.isLive !== undefined ? Boolean(mockData.isLive) : false,
       ...mockData,
-      id: mockData.id || `mock_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`,
-      questions: (questions && questions.length > 0) ? questions : (mockData.questions || [])
+      id: mockData.id || `mock_${crypto.randomUUID()}`,
+      questions: qList,
+      totalQuestions: mockData.totalQuestions || qList.length,
+      questionSignatures: mockData.questionSignatures || extractQuestionSignatures(qList)
     };
     return await this.saveMock(fullData);
   }
 
   async deleteMock(id) {
     if (!id) return false;
-    await MockModel.deleteMany({
-      $or: [{ id }, { parentMockId: id }]
-    });
-    await AttemptModel.deleteMany({
-      $or: [{ mockId: id }]
-    });
+    const target = await this.getMockById(id);
+    if (!target) return false;
+    await MockModel.deleteOne({ id: target.id });
+    await AttemptModel.deleteMany({ mockId: target.id });
     return true;
   }
 
-  async deleteAllMocks() {
-    await MockModel.deleteMany({});
-    await AttemptModel.deleteMany({});
-    return true;
+  async deleteAllMocks(scope = 'ALL') {
+    let filter = {};
+    if (scope === 'PENDING_REVIEW') {
+      filter = { $or: [{ status: 'PENDING_REVIEW' }, { isPublished: false }] };
+    } else if (scope === 'PUBLISHED') {
+      filter = {
+        status: { $nin: ['PENDING_REVIEW', 'REJECTED'] },
+        isPublished: { $ne: false }
+      };
+    }
+
+    if (scope === 'ALL') {
+      const res = await MockModel.deleteMany({});
+      await AttemptModel.deleteMany({});
+      return { deletedCount: res.deletedCount || 0 };
+    }
+
+    const targets = await MockModel.find(filter).select('id').lean();
+    const targetIds = targets.map(t => t.id).filter(Boolean);
+    const res = await MockModel.deleteMany(filter);
+    if (targetIds.length > 0) {
+      await AttemptModel.deleteMany({ mockId: { $in: targetIds } });
+    }
+    return { deletedCount: res.deletedCount || 0 };
   }
 
   async getQuestionsByMockId(mockId) {
     const mock = await this.getMockById(mockId);
     if (!mock) return [];
-    if (mock.questions && mock.questions.length > 0) {
-      return mock.questions;
-    }
-    const generated = this.generateQuestionsForMock(mock);
-    await MockModel.updateOne({ id: mockId }, { $set: { questions: generated } });
-    return generated;
-  }
-
-  generateQuestionsForMock(mock) {
-    const questions = [];
-    const sections = mock.sections && mock.sections.length > 0
-      ? mock.sections
-      : (mock.mockType === 'SECTIONAL' ? ["Part 1 (Section A)", "Part 2 (Section B)"] : ["General Awareness", "General Intelligence & Reasoning", "Arithmetical & Numerical Ability", "Test of Hindi Language", "Test of English Language"]);
-    const qPerSection = mock.mockType === 'SECTIONAL' ? 20 : (mock.totalQuestions ? Math.ceil(mock.totalQuestions / sections.length) : 20);
-
-    const pool = [
-      {
-        enText: "Under which Article of the Constitution does the National Capital Territory of Delhi have special legislative provisions?",
-        hiText: "संविधान के किस अनुच्छेद के तहत राष्ट्रीय राजधानी क्षेत्र दिल्ली के पास विशेष विधायी प्रावधान हैं?",
-        enOpts: ["Article 239AA", "Article 239AB", "Article 243Z", "Article 371A"],
-        hiOpts: ["अनुच्छेद 239AA", "अनुच्छेद 239AB", "अनुच्छेद 243Z", "अनुच्छेद 371A"],
-        correct: 0,
-        enExp: "Article 239AA confers special status to the National Capital Territory of Delhi.",
-        hiExp: "अनुच्छेद 239AA दिल्ली को विशेष दर्जा प्रदान करता है।"
-      },
-      {
-        enText: "Select the related letter cluster: BCD : GHI :: JKL : ?",
-        hiText: "संबंधित अक्षर समूह का चयन करें: BCD : GHI :: JKL : ?",
-        enOpts: ["OPQ", "PQR", "QRS", "MNO"],
-        hiOpts: ["OPQ", "PQR", "QRS", "MNO"],
-        correct: 0,
-        enExp: "Each letter is shifted by +5 positions: J+5=O, K+5=P, L+5=Q.",
-        hiExp: "प्रत्येक अक्षर +5 स्थान आगे बढ़ता है: J+5=O, K+5=P, L+5=Q।"
-      },
-      {
-        enText: "If 15 workers complete a project in 12 days working 8 hours daily, in how many days can 20 workers complete it working 6 hours daily?",
-        hiText: "यदि 15 श्रमिक प्रतिदिन 8 घंटे काम करके 12 दिनों में एक कार्य पूरा करते हैं, तो 20 श्रमिक प्रतिदिन 6 घंटे काम करके उसे कितने दिनों में पूरा करेंगे?",
-        enOpts: ["12 days", "15 days", "18 days", "10 days"],
-        hiOpts: ["12 दिन", "15 दिन", "18 दिन", "10 दिन"],
-        correct: 0,
-        enExp: "Using M1*D1*H1 = M2*D2*H2 => 15*12*8 = 20*D2*6 => D2 = 12.",
-        hiExp: "M1*D1*H1 = M2*D2*H2 सूत्र से: 15*12*8 = 20*D2*6 => D2 = 12 दिन।"
-      },
-      {
-        enText: "Choose the correct Sandhi-Vichhed for 'सदाचार':",
-        hiText: "'सदाचार' शब्द का सही संधि-विच्छेद कौन-सा है?",
-        enOpts: ["सत् + आचार", "सदा + चार", "सद + आचार", "सत + चार"],
-        hiOpts: ["सत् + आचार", "सदा + चार", "सद + आचार", "सत + चार"],
-        correct: 0,
-        enExp: "'सदाचार' = सत् + आचार (व्यंजन संधि नियम)।",
-        hiExp: "'सदाचार' = सत् + आचार (व्यंजन संधि)।"
-      },
-      {
-        enText: "Choose the antonym of the word 'EPHEMERAL':",
-        hiText: "'EPHEMERAL' (अल्पकालिक) शब्द का विलोम शब्द चुनें:",
-        enOpts: ["Permanent", "Transient", "Fleeting", "Short-lived"],
-        hiOpts: ["Permanent (स्थायी)", "Transient (क्षणभंगुर)", "Fleeting (अस्थायी)", "Short-lived (अल्पजीवी)"],
-        correct: 0,
-        enExp: "'Ephemeral' means short-lived. Its antonym is 'Permanent'.",
-        hiExp: "'Ephemeral' का विलोम 'Permanent' (स्थायी) है।"
-      }
-    ];
-
-    let globalQNum = 1;
-    sections.forEach((secName, secIdx) => {
-      for (let i = 0; i < qPerSection; i++) {
-        const template = pool[(secIdx * qPerSection + i) % pool.length];
-        questions.push({
-          id: `q_${mock.id}_${globalQNum}`,
-          section: secName,
-          questionNumber: globalQNum,
-          en: {
-            text: `[${secName} Q${i + 1}] ${template.enText}`,
-            options: template.enOpts,
-            explanation: template.enExp
-          },
-          hi: {
-            text: `[${secName} प्रश्न ${i + 1}] ${template.hiText}`,
-            options: template.hiOpts,
-            explanation: template.hiExp
-          },
-          correctOptionIndex: template.correct,
-          marks: 1,
-          negativeMarks: 0.25
-        });
-        globalQNum++;
-      }
-    });
-
-    return questions;
+    return Array.isArray(mock.questions) ? mock.questions : [];
   }
 
   async incrementMockAttempts(id, isFull = true) {
     const update = isFull ? { $inc: { attemptsFull: 1 } } : { $inc: { attemptsSectional: 1 } };
     await MockModel.updateOne({ id }, update);
-  }
-
-  async createMock(mockData, questions = []) {
-    const newMock = {
-      id: `mock-${Date.now()}`,
-      attemptsFull: 0,
-      attemptsSectional: 0,
-      isSolved: true,
-      questions: questions || [],
-      ...mockData
-    };
-    const doc = await MockModel.create(newMock);
-    return { ...doc.toObject(), id: newMock.id };
   }
 
   // --- Reviews ---
@@ -842,7 +911,7 @@ class MongoDataStore {
 
     const total = list.length;
     const sum = list.reduce((acc, curr) => acc + (curr.rating || 0), 0);
-    const average = total > 0 ? (sum / total).toFixed(1) : 5.0;
+    const average = total > 0 ? (sum / total).toFixed(1) : 0;
 
     const breakdown = { 5: 0, 4: 0, 3: 0, 2: 0, 1: 0 };
     list.forEach(r => {
@@ -851,7 +920,7 @@ class MongoDataStore {
     });
 
     return {
-      reviews: list.map(r => ({ ...r, id: r.id || String(r._id) })),
+      reviews: list.map(stripMongoMeta),
       metrics: {
         totalReviews: total,
         averageRating: Number(average),
@@ -862,32 +931,32 @@ class MongoDataStore {
 
   async createReview(reviewData) {
     const newReview = {
-      id: `rev_${Date.now()}`,
+      id: `rev_${crypto.randomUUID()}`,
       ...reviewData
     };
     const doc = await ReviewModel.create(newReview);
-    return { ...doc.toObject(), id: newReview.id };
+    return stripMongoMeta(doc.toObject());
   }
 
   // --- Stories ---
   async getStories() {
     const docs = await StoryModel.find({}).sort({ createdAt: -1 }).lean();
-    return docs.map(d => ({ ...d, id: d.id || String(d._id) }));
+    return docs.map(stripMongoMeta);
   }
 
   async createStory(storyData) {
     const newStory = {
-      id: `story_${Date.now()}`,
+      id: `story_${crypto.randomUUID()}`,
       avatar: (storyData.candidateName || 'Candidate').split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase(),
       ...storyData
     };
     const doc = await StoryModel.create(newStory);
-    return { ...doc.toObject(), id: newStory.id };
+    return stripMongoMeta(doc.toObject());
   }
 
   async deleteStory(id) {
     const doc = await StoryModel.findOneAndDelete(buildIdFilter(id)).lean();
-    return doc ? { ...doc, id: doc.id || String(doc._id) } : null;
+    return stripMongoMeta(doc);
   }
 
   // --- Submissions ---
@@ -906,22 +975,22 @@ class MongoDataStore {
       ];
     }
     const docs = await SubmissionModel.find(query).sort({ createdAt: -1 }).lean();
-    return docs.map(d => ({ ...d, id: d.id || String(d._id) }));
+    return docs.map(stripMongoMeta);
   }
 
   async getSubmissionById(id) {
     const doc = await SubmissionModel.findOne(buildIdFilter(id)).lean();
-    return doc ? { ...doc, id: doc.id || String(doc._id) } : null;
+    return stripMongoMeta(doc);
   }
 
   async createSubmission(submissionData) {
     const sub = {
-      id: `sub_${Date.now()}`,
+      id: `sub_${crypto.randomUUID()}`,
       status: 'Pending Review',
       ...submissionData
     };
     const doc = await SubmissionModel.create(sub);
-    return { ...doc.toObject(), id: sub.id };
+    return stripMongoMeta(doc.toObject());
   }
 
   async updateSubmission(id, updateData) {
@@ -930,7 +999,7 @@ class MongoDataStore {
       { $set: updateData },
       { returnDocument: 'after' }
     ).lean();
-    return doc ? { ...doc, id: doc.id || String(doc._id) } : null;
+    return stripMongoMeta(doc);
   }
 
   async updateSubmissionStatus(id, status, extraFields = {}) {
@@ -1063,6 +1132,24 @@ class MongoDataStore {
     return doc ? { ...doc, id: doc.id || String(doc._id) } : null;
   }
 
+  async deleteQuestionsByBatchId(batchId) {
+    if (!batchId) return { deletedCount: 0 };
+    const res = await QuestionModel.deleteMany({ batchId });
+    return { deletedCount: res.deletedCount || 0 };
+  }
+
+  async clearQuestionBank(category = null) {
+    const query = category && category !== 'ALL' ? { category: new RegExp(`^${category}$`, 'i') } : {};
+    const res = await QuestionModel.deleteMany(query);
+    return { deletedCount: res.deletedCount || 0 };
+  }
+
+  async deleteUsedQuestionsFromBank(questionIds) {
+    if (!Array.isArray(questionIds) || questionIds.length === 0) return { deletedCount: 0 };
+    const res = await QuestionModel.deleteMany({ id: { $in: questionIds } });
+    return { deletedCount: res.deletedCount || 0 };
+  }
+
   async tagQuestionsUsedInMock(questionIds, mockId) {
     if (!Array.isArray(questionIds) || questionIds.length === 0 || !mockId) return;
     await QuestionModel.updateMany(
@@ -1071,14 +1158,24 @@ class MongoDataStore {
     );
   }
 
-  async getAllBankQuestionsForPattern(category) {
+  async getAllBankQuestionsForPattern(category, examType) {
     const query = { isValidated: true };
-    if (category && category !== 'ALL') {
-      query.$or = [
-        { category: { $regex: new RegExp(`^${category}$`, 'i') } },
-        { category: /dsssb/i }
-      ];
+    const orConditions = [];
+
+    if (examType && examType !== 'ALL') {
+      orConditions.push({ examName: { $regex: new RegExp(examType, 'i') } });
+      orConditions.push({ category: { $regex: new RegExp(examType, 'i') } });
     }
+
+    if (category && category !== 'ALL') {
+      orConditions.push({ category: { $regex: new RegExp(`^${category}$`, 'i') } });
+      orConditions.push({ subCategories: { $in: [category] } });
+    }
+
+    if (orConditions.length > 0) {
+      query.$or = orConditions;
+    }
+
     const docs = await QuestionModel.find(query).lean();
     return docs.map(d => ({ ...d, id: d.id || String(d._id) }));
   }
@@ -1097,7 +1194,7 @@ class MongoDataStore {
   }
 
   async saveExamPattern(patternData) {
-    const id = patternData.id || `pat_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`;
+    const id = patternData.id || `pat_${crypto.randomUUID()}`;
     const doc = await ExamPatternModel.findOneAndUpdate(
       { id },
       { $set: { ...patternData, id } },

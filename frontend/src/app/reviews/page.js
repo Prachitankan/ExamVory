@@ -252,7 +252,7 @@ export default function ReviewsPage() {
             <div className="modal-content" onClick={(e) => e.stopPropagation()} style={{ background: '#ffffff', border: '1px solid var(--border-medium)', color: 'var(--text-main)' }}>
               <h3 style={{ margin: '0 0 6px', color: 'var(--text-main)', fontWeight: 800 }}>Share Your Preparation Experience</h3>
               <p style={{ fontSize: '0.86rem', color: 'var(--text-muted)', marginBottom: 20 }}>
-                Help fellow candidates know how FreeMockMaster supported your exam revision.
+                Help fellow candidates know how Study Nation supported your exam revision.
               </p>
 
               <form onSubmit={handleSubmitReview} style={{ display: 'grid', gap: 16 }}>

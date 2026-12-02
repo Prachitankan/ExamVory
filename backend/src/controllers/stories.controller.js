@@ -1,11 +1,12 @@
 import { db } from '../models/db.js';
+import { sendServerError } from '../config/security.js';
 
 export const getStories = async (req, res) => {
   try {
     const stories = await db.getStories();
     return res.json({ stories });
   } catch (err) {
-    return res.status(500).json({ error: 'Failed to fetch success stories', details: err.message });
+    return sendServerError(res, 'Failed to fetch success stories', err);
   }
 };
 
@@ -32,7 +33,7 @@ export const createStory = async (req, res) => {
       story
     });
   } catch (err) {
-    return res.status(500).json({ error: 'Failed to create story', details: err.message });
+    return sendServerError(res, 'Failed to create story', err);
   }
 };
 
@@ -45,6 +46,6 @@ export const deleteStory = async (req, res) => {
     }
     return res.json({ message: 'Story deleted successfully', story: removed });
   } catch (err) {
-    return res.status(500).json({ error: 'Failed to delete story', details: err.message });
+    return sendServerError(res, 'Failed to delete story', err);
   }
 };

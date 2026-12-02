@@ -25,7 +25,7 @@ import {
   BookOpen
 } from 'lucide-react';
 import { fetchApi } from '../utils/api';
-import { DSSSB_EXAM_CATEGORIES } from '../utils/categories';
+import { ALL_EXAM_CATEGORIES, ALL_EXAM_GROUPS, DSSSB_EXAM_CATEGORIES, mockMatchesCategory } from '../utils/categories';
 import CategoryCard from '../components/CategoryCard';
 import TestimonialsSection from '../components/TestimonialsSection';
 
@@ -33,7 +33,8 @@ export default function HomePage() {
   const [mocks, setMocks] = useState([]);
   const [loading, setLoading] = useState(true);
 
-  // Search filter query
+  // Group & Search filters
+  const [selectedGroup, setSelectedGroup] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
 
   // Initial load
@@ -53,28 +54,68 @@ export default function HomePage() {
     }
   };
 
-  // Category counts dictionary
-  const categoryCounts = useMemo(() => {
-    const counts = {};
-    mocks.forEach((m) => {
-      counts[m.category] = (counts[m.category] || 0) + 1;
+  // Combined categories: Predefined + any custom categories active in database
+  const allAvailableCategories = useMemo(() => {
+    const list = [...ALL_EXAM_CATEGORIES];
+    const existingNames = new Set(list.map(c => c.name.toLowerCase()));
+
+    mocks.forEach(m => {
+      const alreadyMatched = list.some(c => mockMatchesCategory(m, c));
+      if (m.category && !alreadyMatched && !existingNames.has(m.category.toLowerCase())) {
+        existingNames.add(m.category.toLowerCase());
+        const slug = m.category.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+        list.push({
+          id: slug,
+          slug,
+          group: m.exam || 'OTHER',
+          name: m.category,
+          shortName: m.category,
+          department: `${m.exam || 'Competitive'} Examination`,
+          postCodes: 'Live CBT Mock Paper',
+          cadre: 'Official Mock Series',
+          description: `Custom practice mock tests and sectional drills for ${m.category}.`,
+          accentColor: '#4f46e5',
+          badgeColor: 'rgba(79, 70, 229, 0.2)',
+          icon: 'BookOpen',
+          totalVacancies: 'Live Catalog'
+        });
+      }
     });
-    return counts;
+
+    return list;
   }, [mocks]);
 
-  // Filtered categories based on search
+  // Category counts dictionary matching both category & targetCategories safely
+  const categoryCounts = useMemo(() => {
+    const counts = {};
+    allAvailableCategories.forEach(cat => {
+      counts[cat.name] = mocks.filter(m => mockMatchesCategory(m, cat)).length;
+    });
+    return counts;
+  }, [mocks, allAvailableCategories]);
+
+  // Filtered categories based on selected group & search
   const filteredCategories = useMemo(() => {
-    if (!searchQuery.trim()) return DSSSB_EXAM_CATEGORIES;
-    const q = searchQuery.toLowerCase().trim();
-    return DSSSB_EXAM_CATEGORIES.filter(
-      (c) =>
-        c.name.toLowerCase().includes(q) ||
-        c.shortName.toLowerCase().includes(q) ||
-        c.department.toLowerCase().includes(q) ||
-        c.postCodes.toLowerCase().includes(q) ||
-        c.cadre.toLowerCase().includes(q)
-    );
-  }, [searchQuery]);
+    let result = allAvailableCategories;
+
+    if (selectedGroup !== 'ALL') {
+      result = result.filter(c => c.group === selectedGroup);
+    }
+
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase().trim();
+      result = result.filter(
+        (c) =>
+          c.name.toLowerCase().includes(q) ||
+          c.shortName.toLowerCase().includes(q) ||
+          (c.department && c.department.toLowerCase().includes(q)) ||
+          (c.postCodes && c.postCodes.toLowerCase().includes(q)) ||
+          (c.cadre && c.cadre.toLowerCase().includes(q))
+      );
+    }
+
+    return result;
+  }, [allAvailableCategories, selectedGroup, searchQuery]);
 
   // Matching mock tests if user searches specifically for a paper title, shift, etc.
   const searchMatchingMocks = useMemo(() => {
@@ -115,7 +156,7 @@ export default function HomePage() {
             <div className="hero-copy">
               <div className="eyebrow">
                 <Zap size={14} color="#818cf8" />
-                <span>DSSSB • All Target Exam Shift Mocks & CBT Simulator</span>
+                <span>All India CBT Mock Platform • DSSSB • SSC • Railways • Banking</span>
               </div>
 
               <h1>
@@ -123,7 +164,7 @@ export default function HomePage() {
               </h1>
 
               <p>
-                Practice authentic previous year question papers (PYQs). Choose your Target Exam to attempt Full-Length 2-Hour mocks or 24-minute Sectional drills with real negative marking (-0.25) and strict section locking.
+                Practice authentic previous year question papers (PYQs). Choose your Target Exam across DSSSB, SSC, Railways, and Banking to attempt Full-Length CBT mocks or targeted Sectional drills with official timers and negative marking.
               </p>
 
               <div className="hero-actions">
@@ -140,7 +181,7 @@ export default function HomePage() {
 
               <div className="hero-note">
                 <CheckCircle2 size={16} color="#34d399" />
-                <span>100% Free PYQ Papers • Bilingual English + हिन्दी • Strict Section Locks</span>
+                <span>100% Free PYQ Papers • Bilingual English + हिन्दी • Official CBT Pattern</span>
               </div>
             </div>
 
@@ -180,10 +221,10 @@ export default function HomePage() {
                 >
                   <Clock size={22} color="#0284c7" style={{ marginBottom: 8 }} />
                   <div style={{ fontSize: '1.75rem', fontWeight: 800, color: 'var(--text-main)', fontFamily: 'Outfit' }}>
-                    24 Min
+                    20-25 Qs
                   </div>
                   <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 600 }}>
-                    Sectional Drills (20+20 Qs)
+                    Subject Sectional Drills
                   </div>
                 </div>
 
@@ -197,10 +238,10 @@ export default function HomePage() {
                 >
                   <Lock size={22} color="#059669" style={{ marginBottom: 8 }} />
                   <div style={{ fontSize: '1.4rem', fontWeight: 800, color: 'var(--text-main)', fontFamily: 'Outfit' }}>
-                    Section Lock
+                    Real Rules
                   </div>
                   <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 600 }}>
-                    No Section Swapping in CBT
+                    CBT Sequencing & Timers
                   </div>
                 </div>
 
@@ -214,10 +255,10 @@ export default function HomePage() {
                 >
                   <TrendingUp size={22} color="#d97706" style={{ marginBottom: 8 }} />
                   <div style={{ fontSize: '1.75rem', fontWeight: 800, color: 'var(--text-main)', fontFamily: 'Outfit' }}>
-                    -0.25
+                    Strict
                   </div>
                   <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 600 }}>
-                    Real Negative Marking
+                    Official Negative Marking
                   </div>
                 </div>
               </div>
@@ -234,10 +275,45 @@ export default function HomePage() {
               <Layers size={14} />
               Target Exam Selection
             </span>
-            <h2 style={{ marginTop: 10 }}>Select Your Target DSSSB Exam</h2>
+            <h2 style={{ marginTop: 10 }}>Select Your Target Competitive Examination</h2>
             <p>
-              Click any exam card below to choose between Full-Length CBT (2 Hours) and Sectional Mock Drills (24 Minutes).
+              Choose your exam category across DSSSB, SSC, Railways, Banking, or Subject Drills to practice authentic Full-Length papers and sectional tests.
             </p>
+          </div>
+
+          {/* Exam Group Tab Filter Pills */}
+          <div
+            style={{
+              display: 'flex',
+              gap: 8,
+              flexWrap: 'wrap',
+              justifyContent: 'center',
+              marginBottom: 24
+            }}
+          >
+            {ALL_EXAM_GROUPS.map((grp) => {
+              const isSelected = selectedGroup === grp.key;
+              return (
+                <button
+                  key={grp.key}
+                  onClick={() => setSelectedGroup(grp.key)}
+                  style={{
+                    padding: '8px 18px',
+                    borderRadius: 999,
+                    border: isSelected ? '1px solid var(--primary)' : '1px solid var(--border-medium)',
+                    background: isSelected ? 'var(--primary)' : '#ffffff',
+                    color: isSelected ? '#ffffff' : 'var(--text-main)',
+                    fontWeight: 700,
+                    fontSize: '0.84rem',
+                    cursor: 'pointer',
+                    boxShadow: isSelected ? '0 4px 12px rgba(79, 70, 229, 0.25)' : 'none',
+                    transition: 'all 0.15s ease'
+                  }}
+                >
+                  {grp.label}
+                </button>
+              );
+            })}
           </div>
 
           {/* Search Bar on Exam Name & Categories */}
@@ -314,7 +390,11 @@ export default function HomePage() {
               }}
             >
               <div style={{ fontSize: '1.05rem', fontWeight: 800, color: 'var(--text-main)', fontFamily: 'Outfit' }}>
-                {searchQuery ? `Matching Exam Categories (${filteredCategories.length})` : 'All DSSSB Target Exam Categories'}
+                {searchQuery
+                  ? `Matching Exam Categories (${filteredCategories.length})`
+                  : (selectedGroup === 'ALL'
+                      ? `All Competitive Exam Categories (${filteredCategories.length})`
+                      : `${ALL_EXAM_GROUPS.find(g => g.key === selectedGroup)?.label} Categories (${filteredCategories.length})`)}
               </div>
               <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
                 Click an exam to select Full-Length or Sectional Mocks

@@ -1,9 +1,11 @@
+import crypto from 'crypto';
 import mongoose from 'mongoose';
 import { db } from '../models/db.js';
+import { sendServerError } from '../config/security.js';
 import { AttemptModel } from '../models/Attempt.model.js';
 import { isValidEmail, isValidMobile, normalizeMobile } from '../utils/validators.js';
-import { parseMockPdf, parseDigiAlmUrl, parsePaperFromUrl, buildMockModels } from '../utils/pdfParser.js';
-import { computeContentHash } from '../utils/deduplication.js';
+import { parseMockPdf, parseDigiAlmUrl, parsePaperFromUrl, buildMockModels, buildMockModelsForMultiShift, deriveExamGroup } from '../utils/pdfParser.js';
+import { computeContentHash, extractQuestionSignatures } from '../utils/deduplication.js';
 import { processQuestionsForBank } from '../utils/aiQuestionExtractor.js';
 import { checkPatternReadiness, generateTestsFromBank } from '../utils/testGenerator.js';
 
@@ -15,7 +17,9 @@ export const getAdminOverview = async (req, res) => {
   try {
     const allUsersData = await db.getAllUsers({ limit: 10000 });
     const users = allUsersData.users || [];
-    const allMocks = await db.getMocks();
+    const allMocks = await db.getMocks({ includeUnpublished: true });
+    const publishedMocksCount = allMocks.filter(m => m.isPublished).length;
+    const pendingMocksCount = allMocks.filter(m => !m.isPublished).length;
 
     const totalUsers = users.length;
     const candidatesCount = users.filter(u => u.role === 'candidate').length;
@@ -42,20 +46,22 @@ export const getAdminOverview = async (req, res) => {
         emailVerifiedCount,
         mobileVerifiedCount,
         pendingVerificationCount,
-        totalMocksInCatalog: allMocks.length,
+        totalMocksInCatalog: publishedMocksCount,
+        pendingMocksCount,
+        publishedMocksCount,
+        totalMocksAllStates: allMocks.length,
         totalAttemptsCompleted: totalAttempts,
         attemptsToday
       },
       system: {
         databaseEngine: mongoose.connection.host?.includes('mongodb.net') ? 'MongoDB Atlas Cluster' : 'MongoDB (Local 27017)',
-        databaseName: mongoose.connection.name || 'freemockmaster',
+        databaseName: 'Primary Store',
         status: 'Operational',
         timestamp: new Date().toISOString()
       }
     });
   } catch (err) {
-    console.error('Admin overview error:', err);
-    return res.status(500).json({ error: 'Failed to generate admin statistics', details: err.message });
+    return sendServerError(res, 'Failed to generate admin statistics', err);
   }
 };
 
@@ -101,7 +107,7 @@ export const getUsers = async (req, res) => {
       pagination: result.pagination
     });
   } catch (err) {
-    return res.status(500).json({ error: 'Failed to retrieve users', details: err.message });
+    return sendServerError(res, 'Failed to retrieve users', err);
   }
 };
 
@@ -147,7 +153,7 @@ export const getUserById = async (req, res) => {
       }
     });
   } catch (err) {
-    return res.status(500).json({ error: 'Failed to retrieve user details', details: err.message });
+    return sendServerError(res, 'Failed to retrieve user details', err);
   }
 };
 
@@ -192,8 +198,7 @@ export const updateUserByAdmin = async (req, res) => {
       }
     });
   } catch (err) {
-    console.error('Error updating user by admin:', err);
-    return res.status(500).json({ error: 'Failed to update user profile', details: err.message });
+    return sendServerError(res, 'Failed to update user profile', err);
   }
 };
 
@@ -257,8 +262,7 @@ export const exportUsersLoginCsv = async (req, res) => {
 
     return res.status(200).send(csvContent);
   } catch (err) {
-    console.error('CSV export error:', err);
-    return res.status(500).json({ error: 'Failed to export CSV file', details: err.message });
+    return sendServerError(res, 'Failed to export CSV file', err);
   }
 };
 
@@ -272,24 +276,81 @@ export const parseMockPdfFile = async (req, res) => {
       return res.status(400).json({ error: 'Please upload a valid answer key PDF or HTML file.' });
     }
 
+    const { category, paperType, subject, questionsPerTest, durationMinutes, correctMarks, negativeMarks } = req.body || {};
+    const parseOptions = {
+      category: category && category.trim() ? category.trim() : '',
+      paperType: paperType || 'FULL',
+      subject: subject && subject.trim() ? subject.trim() : '',
+      questionsPerTest: parseInt(questionsPerTest, 10) || 20,
+      durationMinutes: parseInt(durationMinutes, 10) || 20,
+      correctMarks: Number(correctMarks) || 1,
+      negativeMarks: negativeMarks !== undefined ? Number(negativeMarks) : 0.25
+    };
+
     const fileHash = computeContentHash(req.file.buffer);
-    const parsed = await parseMockPdf(req.file.buffer, req.file.originalname);
+    const parsed = await parseMockPdf(req.file.buffer, req.file.originalname, parseOptions);
     parsed.fileHash = fileHash;
 
+    if (parsed.isMultiShift) {
+      const { allFullMocks, allSectionalMocks, totalMocksCount } = buildMockModelsForMultiShift(parsed, { fileHash, ...parseOptions });
+      return res.json({
+        success: true,
+        filename: req.file.originalname,
+        fileHash,
+        isMultiShift: true,
+        parsed,
+        totalShifts: parsed.totalShifts,
+        shifts: (parsed.shifts || []).map(s => ({
+          examName: s.examName,
+          category: s.category,
+          examDate: s.examDate,
+          shift: s.shift,
+          totalQuestions: s.totalQuestions,
+          sections: s.sections
+        })),
+        preview: {
+          paperType: 'PYP_MULTI_SHIFT',
+          targetCategory: parseOptions.category || parsed.examName,
+          totalQuestions: parsed.totalQuestions,
+          generatedFullMocksCount: allFullMocks.length,
+          generatedSectionalMocksCount: allSectionalMocks.length,
+          generatedMocksCount: totalMocksCount
+        },
+        stagedMocks: {
+          fullMocks: allFullMocks,
+          sectionalMocks: allSectionalMocks
+        }
+      });
+    }
+
     // Check redundancy against existing mocks
-    const { fullMock } = buildMockModels(parsed, { fileHash });
-    const redundancy = await db.checkMockRedundancy(fullMock);
+    const { fullMock, sectionalMocks } = buildMockModels(parsed, { fileHash, ...parseOptions });
+    const targetMockToCheck = fullMock || (sectionalMocks && sectionalMocks[0]) || null;
+    const redundancy = targetMockToCheck
+      ? await db.checkMockRedundancy(targetMockToCheck)
+      : { isDuplicate: false };
 
     return res.json({
       success: true,
       filename: req.file.originalname,
       fileHash,
+      isMultiShift: false,
       redundancy,
-      parsed
+      parsed,
+      preview: {
+        paperType: parseOptions.paperType,
+        targetCategory: parseOptions.category || parsed.examName,
+        totalQuestions: parsed.totalQuestions,
+        generatedMocksCount: fullMock ? (1 + sectionalMocks.length) : sectionalMocks.length,
+        isSectionalDrill: !fullMock
+      },
+      stagedMocks: {
+        fullMocks: fullMock ? [fullMock] : [],
+        sectionalMocks: sectionalMocks || []
+      }
     });
   } catch (err) {
-    console.error('PDF/HTML parsing error:', err);
-    return res.status(500).json({ error: 'Failed to parse mock test file', details: err.message });
+    return sendServerError(res, 'Failed to parse mock test file', err);
   }
 };
 
@@ -317,73 +378,522 @@ export const parseMockFromUrl = async (req, res) => {
       parsed
     });
   } catch (err) {
-    console.error('DigiALM URL parsing error:', err);
-    return res.status(500).json({ error: 'Failed to fetch and parse DigiALM URL: ' + err.message, details: err.message });
+    return sendServerError(res, 'Failed to fetch and parse DigiALM URL', err);
   }
 };
 
 /**
- * Publish Full Mock + 5 Sectional Mocks generated from PDF
- * Enforces anti-redundancy: rejects exact duplicate mock tests unless allowOverwrite is explicitly specified
+ * Forces every newly ingested / generated mock into Admin Security Verification
+ * before it can become visible in user categories.
+ */
+function buildPendingMockPayload(mockObj, sourceType = 'PDF_INGEST', extra = {}) {
+  return {
+    ...mockObj,
+    ...extra,
+    status: 'PENDING_REVIEW',
+    isPublished: false,
+    isLive: false,
+    verifiedAt: null,
+    verifiedBy: null,
+    sourceType: mockObj.sourceType || sourceType
+  };
+}
+
+/**
+ * Re-numbers remaining questions sequentially & recomputes sections, totals, and signatures.
+ */
+function recomputeMockIntegrity(mock, rawQuestions = []) {
+  const sectionCounters = {};
+  const sectionsOrder = [];
+
+  const normalizedQuestions = rawQuestions.map((q, idx) => {
+    const secName = String(q.section || q.subject || mock.sections?.[0] || 'General').trim();
+    if (!sectionCounters[secName]) {
+      sectionCounters[secName] = 0;
+      sectionsOrder.push(secName);
+    }
+    sectionCounters[secName] += 1;
+
+    return {
+      ...q,
+      id: q.id || `q_${mock.id}_${idx + 1}`,
+      section: secName,
+      questionNumber: idx + 1,
+      localQuestionNumber: sectionCounters[secName]
+    };
+  });
+
+  const correctMarks = Number(mock.markingScheme?.correct) || 1;
+  const totalQuestions = normalizedQuestions.length;
+  const totalMarks = Number((totalQuestions * correctMarks).toFixed(2));
+
+  return {
+    questions: normalizedQuestions,
+    sections: sectionsOrder,
+    totalQuestions,
+    totalMarks,
+    questionSignatures: extractQuestionSignatures(normalizedQuestions)
+  };
+}
+
+/**
+ * Save Full + Sectional Mocks generated from PDF into Pending Verification queue.
+ * Enforces anti-redundancy and keeps mocks hidden from candidates until Admin approval.
  */
 export const publishMocksFromPdf = async (req, res) => {
   try {
-    const { parsedData, overrides = {} } = req.body;
+    const { parsedData, overrides = {}, stagedMocks } = req.body;
 
-    if (!parsedData || !parsedData.questions || parsedData.questions.length === 0) {
-      return res.status(400).json({ error: 'Parsed mock data with questions is required.' });
+    if (stagedMocks && (stagedMocks.fullMocks?.length > 0 || stagedMocks.sectionalMocks?.length > 0)) {
+      const fullMocks = stagedMocks.fullMocks || [];
+      const sectionalMocks = stagedMocks.sectionalMocks || [];
+      const createdMocks = [];
+
+      for (const m of fullMocks) {
+        const saved = await db.saveMock(buildPendingMockPayload(m, 'PYP_PDF'));
+        createdMocks.push(saved);
+      }
+      for (const m of sectionalMocks) {
+        const saved = await db.saveMock(buildPendingMockPayload(m, 'PYP_PDF'));
+        createdMocks.push(saved);
+      }
+
+      return res.json({
+        success: true,
+        status: 'PENDING_REVIEW',
+        message: `Created ${fullMocks.length} Full Mock(s) and ${sectionalMocks.length} Sectional Mock(s) in Pending Verification! Review questions & answers before publishing to users.`,
+        totalCreated: createdMocks.length,
+        totalPublished: createdMocks.length,
+        fullMocksCount: fullMocks.length,
+        sectionalMocksCount: sectionalMocks.length
+      });
+    }
+
+    if (!parsedData || (!parsedData.questions && !parsedData.shifts)) {
+      return res.status(400).json({ error: 'Parsed mock data with questions or shifts is required.' });
     }
 
     const { fullMock, sectionalMocks } = buildMockModels(parsedData, overrides);
 
     // 1. Redundancy Protection Check
     if (!overrides.allowOverwrite) {
-      const redundancy = await db.checkMockRedundancy(fullMock);
-      if (redundancy.isDuplicate) {
-        return res.status(409).json({
-          error: `Duplicate Mock Rejected: ${redundancy.reason}`,
-          isDuplicate: true,
-          redundancy,
-          canOverwrite: true,
-          message: 'A mock test with this exact question pattern or exam slot already exists in the catalog. To update/replace the existing mock instead of creating a duplicate, enable the Overwrite option.'
-        });
+      const targetToCheck = fullMock || (sectionalMocks && sectionalMocks[0]) || null;
+      if (targetToCheck) {
+        const redundancy = await db.checkMockRedundancy(targetToCheck);
+        if (redundancy.isDuplicate) {
+          return res.status(409).json({
+            error: `Duplicate Mock Rejected: ${redundancy.reason}`,
+            isDuplicate: true,
+            redundancy,
+            canOverwrite: true,
+            message: 'A mock test with this exact question pattern or exam slot already exists in the catalog. To update/replace the existing mock instead of creating a duplicate, enable the Overwrite option.'
+          });
+        }
       }
     }
 
-    // 2. If allowOverwrite is true and it matches an existing mock, we can reuse or overwrite cleanly
-    // Save Full Mock (Combined 120 mins, 200 questions, strict section lock)
-    await db.saveMock(fullMock);
-
-    // 3. Save 5 Sectional Mocks (Combined 24 mins, 40 questions in two 20-20 sections)
-    for (const secMock of sectionalMocks) {
-      await db.saveMock(secMock);
+    // 2. Save Full Mock if present (in PENDING_REVIEW state)
+    if (fullMock) {
+      await db.saveMock(buildPendingMockPayload(fullMock, 'PYP_PDF'));
     }
+
+    // 3. Save Sectional Mocks (in PENDING_REVIEW state)
+    for (const secMock of sectionalMocks) {
+      await db.saveMock(buildPendingMockPayload(secMock, 'PYP_PDF'));
+    }
+
+    const targetCategory = overrides.category || fullMock?.category || (sectionalMocks[0]?.category) || 'General';
 
     return res.json({
       success: true,
-      message: overrides.allowOverwrite
-        ? `Successfully updated existing mock: 1 Full Mock and ${sectionalMocks.length} Sectional Mocks refreshed!`
-        : `Successfully generated and published 1 Full Mock (120 min, ${fullMock.totalQuestions} Qs) and ${sectionalMocks.length} Sectional Mocks (24 min each)!`,
-      fullMock: {
-        id: fullMock.id,
-        title: fullMock.title,
-        totalQuestions: fullMock.totalQuestions,
-        durationMinutes: fullMock.durationMinutes,
-        sections: fullMock.sections,
-        category: fullMock.category
-      },
+      status: 'PENDING_REVIEW',
+      message: fullMock
+        ? `Created 1 Full Mock (${fullMock.totalQuestions} Qs) and ${sectionalMocks.length} Sectional Mocks in Pending Verification for "${targetCategory}"! Review questions & approve to make live.`
+        : `Created ${sectionalMocks.length} Sectional Mock Drill(s) in Pending Verification for "${targetCategory}"! Review questions & approve to make live.`,
+      fullMock: fullMock
+        ? {
+            id: fullMock.id,
+            title: fullMock.title,
+            totalQuestions: fullMock.totalQuestions,
+            durationMinutes: fullMock.durationMinutes,
+            sections: fullMock.sections,
+            category: fullMock.category,
+            status: 'PENDING_REVIEW'
+          }
+        : null,
       sectionalMocks: sectionalMocks.map(s => ({
         id: s.id,
         title: s.title,
         totalQuestions: s.totalQuestions,
         durationMinutes: s.durationMinutes,
         sections: s.sections,
-        category: s.category
+        category: s.category,
+        status: 'PENDING_REVIEW'
       }))
     });
   } catch (err) {
-    console.error('Publish mocks error:', err);
-    return res.status(500).json({ error: 'Failed to publish mock tests', details: err.message });
+    return sendServerError(res, 'Failed to create draft mock tests', err);
+  }
+};
+
+/**
+ * Intelligent PDF Analysis & Staging in Question Bank
+ * Validates sections against exam pattern, stages questions with batchId,
+ * and computes possible Full Mocks & Sectional Mocks.
+ */
+export const analyzeMockPdfAndQuestionBank = async (req, res) => {
+  try {
+    if (!req.file || !req.file.buffer) {
+      return res.status(400).json({ error: 'Please upload a valid answer key or question paper PDF.' });
+    }
+
+    const {
+      examPatternId,
+      mainCategory = 'DSSSB',
+      subCategories: rawSubCategories,
+      isPYQ: rawIsPYQ,
+      examYear: rawExamYear,
+      examDate = new Date().toLocaleDateString('en-GB'),
+      shift = 'Shift 1',
+      shiftTiming = '',
+      targetSection = 'ALL'
+    } = req.body || {};
+
+    let subCategories = [];
+    if (typeof rawSubCategories === 'string') {
+      try {
+        subCategories = JSON.parse(rawSubCategories);
+      } catch {
+        subCategories = rawSubCategories.split(',').map(s => s.trim()).filter(Boolean);
+      }
+    } else if (Array.isArray(rawSubCategories)) {
+      subCategories = rawSubCategories;
+    }
+
+    const isPYQ = rawIsPYQ === 'true' || rawIsPYQ === true;
+    const examYear = parseInt(rawExamYear, 10) || (isPYQ ? 2024 : new Date().getFullYear());
+
+    // 1. Load the target Exam Pattern
+    let pattern = null;
+    if (examPatternId) {
+      pattern = await db.getExamPatternById(examPatternId);
+    }
+    if (!pattern) {
+      const patterns = await db.getExamPatterns();
+      pattern = patterns.find(p => p.examType?.toUpperCase() === mainCategory.toUpperCase()) || patterns[0];
+    }
+
+    if (!pattern) {
+      return res.status(404).json({ error: 'Selected exam pattern could not be found.' });
+    }
+
+    // 2. Parse PDF in memory-safe manner
+    const parsed = await parseMockPdf(req.file.buffer, req.file.originalname, {
+      category: mainCategory,
+      subject: targetSection !== 'ALL' ? targetSection : ''
+    });
+
+    if (!parsed || !parsed.questions || parsed.questions.length === 0) {
+      return res.status(400).json({
+        error: 'Unable to detect questions in the uploaded PDF. Please verify this is a valid competitive examination question paper or answer key.'
+      });
+    }
+
+    // 3. Section Validation Check against Exam Pattern
+    // Allowed subjects in the pattern
+    const patternSubjects = (pattern.sections || []).map(s => s.subject.trim());
+    const patternSubjectMap = new Map();
+    patternSubjects.forEach(s => patternSubjectMap.set(s.toLowerCase(), s));
+
+    const extractedQuestions = parsed.questions;
+    const questionsBySubject = {};
+    const unallowedSectionsFound = new Set();
+
+    extractedQuestions.forEach(q => {
+      let subject = q.subject || 'General';
+      if (targetSection !== 'ALL') {
+        subject = targetSection;
+      }
+
+      // Check if subject matches an allowed subject in the pattern
+      const matchedCanonical = patternSubjectMap.get(subject.toLowerCase());
+      if (matchedCanonical) {
+        q.subject = matchedCanonical;
+        questionsBySubject[matchedCanonical] = (questionsBySubject[matchedCanonical] || 0) + 1;
+      } else {
+        // Check if raw subject name contains any pattern keywords
+        let found = false;
+        for (const [lowerSub, canonical] of patternSubjectMap.entries()) {
+          if (subject.toLowerCase().includes(lowerSub) || lowerSub.includes(subject.toLowerCase())) {
+            q.subject = canonical;
+            questionsBySubject[canonical] = (questionsBySubject[canonical] || 0) + 1;
+            found = true;
+            break;
+          }
+        }
+        if (!found) {
+          unallowedSectionsFound.add(subject);
+        }
+      }
+    });
+
+    // If PDF contains sections that do not belong to the selected exam pattern
+    if (unallowedSectionsFound.size > 0) {
+      const invalidList = Array.from(unallowedSectionsFound).join(', ');
+      return res.status(422).json({
+        error: `Wrong PDF File! The uploaded document contains section(s) ("${invalidList}") that do not belong to the selected "${pattern.name}" pattern. This upload has been blocked and purged from memory.`,
+        isWrongPdf: true,
+        invalidSections: Array.from(unallowedSectionsFound)
+      });
+    }
+
+    // 4. Stage parsed questions in the Question Bank with a unique UUID batchId
+    const batchId = `batch_${crypto.randomUUID()}`;
+    const questionsToStage = extractedQuestions.map((q, idx) => ({
+      id: `q_${crypto.randomUUID()}`,
+      questionText: q.text || q.questionText,
+      passage: q.passage || null,
+      options: (q.options || []).map((opt, optIdx) => ({
+        key: String.fromCharCode(65 + optIdx),
+        text: typeof opt === 'string' ? opt : (opt.text || '')
+      })),
+      correctAnswer: q.correctAnswer || (q.options?.[q.correctOptionIndex]?.key) || 'A',
+      correctOptionIndex: q.correctOptionIndex !== undefined ? q.correctOptionIndex : 0,
+      answerStatus: 'confirmed',
+      subject: q.subject,
+      topic: q.topic || 'General',
+      difficulty: 'moderate',
+      examName: pattern.name,
+      category: mainCategory,
+      subCategories,
+      batchId,
+      isPYQ,
+      examYear,
+      marks: pattern.correctMarks || (pattern.examType === 'SSC' ? 2 : 1),
+      negativeMarks: pattern.negativeMarking !== undefined ? pattern.negativeMarking : 0.25,
+      source: {
+        filename: req.file.originalname,
+        uploadedAt: new Date()
+      },
+      isValidated: true,
+      usedInMockIds: []
+    }));
+
+    await db.saveQuestionsToBank(questionsToStage);
+
+    // 5. Query Question Bank to compute Mock Generation Capability
+    const bankQuestions = await db.getAllBankQuestionsForPattern(mainCategory, pattern.examType);
+    const availablePool = bankQuestions.filter(q => !q.usedInMockIds || q.usedInMockIds.length === 0);
+
+    const sectionReadiness = (pattern.sections || []).map(sec => {
+      const available = availablePool.filter(q => q.subject === sec.subject).length;
+      const thisBatch = questionsToStage.filter(q => q.subject === sec.subject).length;
+      const required = sec.questionCount;
+      const possibleFull = Math.floor(available / required);
+      const possibleSectional = Math.floor(available / (sec.questionCount > 25 ? 25 : sec.questionCount));
+
+      return {
+        sectionName: sec.name,
+        subject: sec.subject,
+        requiredPerMock: required,
+        availableInBank: available,
+        addedInThisBatch: thisBatch,
+        possibleFullMocks: possibleFull,
+        possibleSectionalMocks: possibleSectional
+      };
+    });
+
+    const possibleFullMocks = sectionReadiness.length > 0
+      ? Math.min(...sectionReadiness.map(s => s.possibleFullMocks))
+      : 0;
+
+    const totalSectionalMocks = sectionReadiness.reduce((acc, s) => acc + s.possibleSectionalMocks, 0);
+    const isFullMockReady = possibleFullMocks > 0;
+    const questionsNeededForFull = possibleFullMocks * pattern.totalQuestions;
+    const leftoverQuestionsCount = Math.max(0, availablePool.length - questionsNeededForFull);
+
+    return res.json({
+      success: true,
+      batchId,
+      filename: req.file.originalname,
+      pattern: {
+        id: pattern.id,
+        name: pattern.name,
+        examType: pattern.examType,
+        totalQuestions: pattern.totalQuestions,
+        durationMinutes: pattern.durationMinutes,
+        timerType: pattern.timerType,
+        correctMarks: pattern.correctMarks,
+        negativeMarking: pattern.negativeMarking,
+        rules: pattern.rules
+      },
+      mainCategory,
+      subCategories,
+      isPYQ,
+      examYear,
+      examDate,
+      shift,
+      shiftTiming,
+      totalQuestionsExtracted: extractedQuestions.length,
+      sectionsAnalysis: sectionReadiness,
+      mockCapability: {
+        isFullMockReady,
+        possibleFullMocks,
+        possibleSectionalMocks: totalSectionalMocks,
+        leftoverQuestionsCount,
+        note: isFullMockReady
+          ? `Ready to generate ${possibleFullMocks} Full CBT Mock(s) and ${totalSectionalMocks} Sectional Mock(s)!`
+          : `Questions successfully staged in Question Bank! Cannot create Full Mock yet because some sections have deficits. These questions are held under "${mainCategory}" and will combine with future uploads.`
+      }
+    });
+  } catch (err) {
+    return sendServerError(res, 'Failed to analyze question paper', err);
+  }
+};
+
+/**
+ * Confirm and generate mocks upon Admin approval
+ * Deletes used questions from Question Bank, retaining unused/held questions
+ */
+export const confirmMockGeneration = async (req, res) => {
+  try {
+    const {
+      batchId,
+      patternId,
+      mainCategory,
+      subCategories = [],
+      isPYQ = false,
+      examYear,
+      examDate,
+      shift = 'Shift 1',
+      shiftTiming = '',
+      generateFull = true,
+      generateSectional = true
+    } = req.body;
+
+    const pattern = await db.getExamPatternById(patternId);
+    if (!pattern) {
+      return res.status(404).json({ error: 'Exam pattern not found.' });
+    }
+
+    const bankQuestions = await db.getAllBankQuestionsForPattern(mainCategory, pattern.examType);
+    const availablePool = bankQuestions.filter(q => !q.usedInMockIds || q.usedInMockIds.length === 0);
+
+    const generatedMocks = [];
+    const usedQuestionIds = new Set();
+
+    // 1. Calculate possible full mocks
+    if (generateFull) {
+      const sectionCounts = (pattern.sections || []).map(sec => {
+        const count = availablePool.filter(q => q.subject === sec.subject).length;
+        return Math.floor(count / sec.questionCount);
+      });
+      const possibleFull = sectionCounts.length > 0 ? Math.min(...sectionCounts) : 0;
+
+      if (possibleFull > 0) {
+        const fullResult = generateTestsFromBank({
+          pattern,
+          questionBank: availablePool,
+          category: subCategories[0] || mainCategory,
+          subCategories,
+          examName: pattern.name,
+          count: possibleFull,
+          testType: 'FULL',
+          shift,
+          shiftTiming,
+          examDate: examDate || new Date().toLocaleDateString('en-GB'),
+          isPYQ,
+          examYear
+        });
+
+        for (const m of fullResult.mocks) {
+          const saved = await db.saveMock(buildPendingMockPayload(m, 'PRACTICE_BANK', { batchId: batchId || null }));
+          generatedMocks.push(saved);
+        }
+        fullResult.updatedQuestionIds.forEach(id => usedQuestionIds.add(id));
+      }
+    }
+
+    // 2. Generate Sectional Mocks for sections that have sufficient remaining questions
+    if (generateSectional) {
+      const remainingPool = availablePool.filter(q => !usedQuestionIds.has(q.id));
+
+      for (const sec of pattern.sections || []) {
+        const secPool = remainingPool.filter(q => q.subject === sec.subject);
+        const reqCount = sec.questionCount;
+        const possibleSec = Math.floor(secPool.length / reqCount);
+
+        if (possibleSec > 0) {
+          const secResult = generateTestsFromBank({
+            pattern,
+            questionBank: secPool,
+            category: subCategories[0] || mainCategory,
+            subCategories,
+            examName: pattern.name,
+            count: possibleSec,
+            testType: 'SECTIONAL',
+            subject: sec.subject,
+            shift,
+            shiftTiming,
+            examDate: examDate || new Date().toLocaleDateString('en-GB'),
+            isPYQ,
+            examYear
+          });
+
+          for (const m of secResult.mocks) {
+            const saved = await db.saveMock(buildPendingMockPayload(m, 'PRACTICE_BANK', { batchId: batchId || null }));
+            generatedMocks.push(saved);
+          }
+          secResult.updatedQuestionIds.forEach(id => usedQuestionIds.add(id));
+        }
+      }
+    }
+
+    // 3. Delete used questions from Question Bank, retaining only unused ones
+    if (usedQuestionIds.size > 0) {
+      await db.deleteUsedQuestionsFromBank(Array.from(usedQuestionIds));
+    }
+
+    return res.json({
+      success: true,
+      status: 'PENDING_REVIEW',
+      message: `Generated ${generatedMocks.length} mock test(s) into Pending Verification! Please inspect questions & answers and approve before publishing to users.`,
+      generatedMocksCount: generatedMocks.length,
+      fullMocksCount: generatedMocks.filter(m => m.mockType === 'FULL').length,
+      sectionalMocksCount: generatedMocks.filter(m => m.mockType === 'SECTIONAL').length,
+      mocks: generatedMocks.map(m => ({
+        id: m.id,
+        title: m.title,
+        category: m.category,
+        totalQuestions: m.totalQuestions,
+        durationMinutes: m.durationMinutes,
+        mockType: m.mockType,
+        status: 'PENDING_REVIEW'
+      }))
+    });
+  } catch (err) {
+    return sendServerError(res, 'Failed to generate mocks', err);
+  }
+};
+
+/**
+ * Discard a staged batch from Question Bank on Admin cancel/denial
+ */
+export const discardMockBatch = async (req, res) => {
+  try {
+    const { batchId } = req.body;
+    if (!batchId) {
+      return res.status(400).json({ error: 'Batch ID is required to discard questions.' });
+    }
+
+    const result = await db.deleteQuestionsByBatchId(batchId);
+    return res.json({
+      success: true,
+      message: `Uploaded PDF questions discarded. Purged ${result.deletedCount} question(s) from Question Bank.`,
+      deletedCount: result.deletedCount
+    });
+  } catch (err) {
+    return sendServerError(res, 'Failed to discard batch', err);
   }
 };
 
@@ -396,19 +906,385 @@ export const deleteMock = async (req, res) => {
     await db.deleteMock(id);
     return res.json({ success: true, message: `Mock test "${id}" deleted.` });
   } catch (err) {
-    return res.status(500).json({ error: 'Failed to delete mock test', details: err.message });
+    return sendServerError(res, 'Failed to delete mock test', err);
   }
 };
 
 /**
- * Clear All Mock Tests
+ * Clear All Mock Tests (supports optional scope: ALL | PENDING_REVIEW | PUBLISHED)
  */
 export const clearAllMocks = async (req, res) => {
   try {
-    await db.deleteAllMocks();
-    return res.json({ success: true, message: 'All mock tests cleared from database.' });
+    const scope = req.query?.scope || req.body?.scope || 'ALL';
+    const result = await db.deleteAllMocks(scope);
+    const label = scope === 'PENDING_REVIEW' ? 'pending review' : scope === 'PUBLISHED' ? 'published' : 'all';
+    return res.json({
+      success: true,
+      deletedCount: result.deletedCount,
+      message: `Cleared ${result.deletedCount} ${label} mock test(s) from database.`
+    });
   } catch (err) {
-    return res.status(500).json({ error: 'Failed to clear mock tests', details: err.message });
+    return sendServerError(res, 'Failed to clear mock tests', err);
+  }
+};
+
+/**
+ * GET /api/admin/mocks
+ * Lists ALL mocks (Pending Verification & Published Live) with flagged-question counts
+ */
+export const getAdminMocks = async (req, res) => {
+  try {
+    const { status = 'ALL', category = 'ALL', type = 'ALL', search = '' } = req.query || {};
+    const result = await db.getAdminMocksSummary({ status, category, type, search });
+    return res.json({ success: true, ...result });
+  } catch (err) {
+    return sendServerError(res, 'Failed to fetch admin mock catalog', err);
+  }
+};
+
+/**
+ * GET /api/admin/mocks/:id/review
+ * Fetches full mock details and every single question with quality diagnostics for Admin Verification
+ */
+export const getMockForReview = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const mock = await db.getMockById(id);
+    if (!mock) {
+      return res.status(404).json({ error: 'Mock test not found' });
+    }
+
+    const questions = await db.getQuestionsByMockId(mock.id);
+    const enrichedQuestions = questions.map((q, idx) => ({
+      ...q,
+      id: q.id || `q_${mock.id}_${idx + 1}`,
+      questionNumber: q.questionNumber || idx + 1,
+      qualityFlags: db.evaluateQuestionFlags(q)
+    }));
+
+    return res.json({
+      success: true,
+      mock: {
+        ...mock,
+        questions: enrichedQuestions,
+        totalQuestions: enrichedQuestions.length,
+        flaggedCount: enrichedQuestions.filter(q => q.qualityFlags.length > 0).length
+      }
+    });
+  } catch (err) {
+    return sendServerError(res, 'Failed to load mock test for review', err);
+  }
+};
+
+/**
+ * PATCH /api/admin/mocks/:id
+ * Updates mock test metadata (title, target exam category, targetCategories, duration, shift, marking)
+ */
+export const updateMockMetadata = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const mock = await db.getMockById(id);
+    if (!mock) {
+      return res.status(404).json({ error: 'Mock test not found' });
+    }
+
+    const allowedFields = [
+      'title',
+      'category',
+      'targetCategories',
+      'exam',
+      'examYear',
+      'examDate',
+      'shift',
+      'shiftTiming',
+      'durationMinutes',
+      'markingScheme',
+      'isPYQ',
+      'description',
+      'rules'
+    ];
+    const updates = {};
+    for (const key of allowedFields) {
+      if (req.body[key] !== undefined) {
+        updates[key] = req.body[key];
+      }
+    }
+
+    if (updates.category && !updates.exam) {
+      updates.exam = deriveExamGroup(updates.category);
+    }
+
+    if (updates.markingScheme?.correct !== undefined) {
+      const qCount = mock.totalQuestions || (mock.questions?.length || 0);
+      updates.totalMarks = Number((qCount * Number(updates.markingScheme.correct)).toFixed(2));
+    }
+
+    const updated = await db.updateMock(mock.id, updates);
+    return res.json({
+      success: true,
+      message: 'Mock test details updated successfully.',
+      mock: updated
+    });
+  } catch (err) {
+    return sendServerError(res, 'Failed to update mock test details', err);
+  }
+};
+
+/**
+ * PATCH /api/admin/mocks/:id/questions/:questionId
+ * Edits a single question inside a mock test (statement, Hindi text, options, correct answer, explanation, section)
+ */
+export const updateQuestionInMock = async (req, res) => {
+  try {
+    const { id, questionId } = req.params;
+    const mock = await db.getMockById(id);
+    if (!mock) {
+      return res.status(404).json({ error: 'Mock test not found' });
+    }
+
+    const currentQuestions = await db.getQuestionsByMockId(mock.id);
+    const targetIdx = currentQuestions.findIndex(
+      (q, idx) => String(q.id || `q_${mock.id}_${idx + 1}`) === String(questionId)
+    );
+
+    if (targetIdx === -1) {
+      return res.status(404).json({ error: 'Question not found inside this mock test.' });
+    }
+
+    const existing = currentQuestions[targetIdx];
+    const body = req.body || {};
+
+    const nextEnText = body.enText !== undefined ? body.enText : (body.text !== undefined ? body.text : (existing.en?.text || existing.text || ''));
+    const nextHiText = body.hiText !== undefined ? body.hiText : (existing.hi?.text || nextEnText);
+
+    const rawEnOpts = Array.isArray(body.enOptions)
+      ? body.enOptions
+      : Array.isArray(body.options)
+      ? body.options
+      : (existing.en?.options || existing.options || []);
+    const nextEnOptions = [0, 1, 2, 3].map(i => String(rawEnOpts[i] ?? '').trim());
+
+    const rawHiOpts = Array.isArray(body.hiOptions)
+      ? body.hiOptions
+      : (existing.hi?.options && existing.hi.options.length === 4 && body.enOptions === undefined && body.options === undefined
+          ? existing.hi.options
+          : nextEnOptions);
+    const nextHiOptions = [0, 1, 2, 3].map(i => String(rawHiOpts[i] ?? nextEnOptions[i] ?? '').trim());
+
+    let nextCorrectIdx = existing.correctOptionIndex !== undefined ? Number(existing.correctOptionIndex) : 0;
+    if (body.correctOptionIndex !== undefined) {
+      const parsedIdx = Number(body.correctOptionIndex);
+      if (!Number.isNaN(parsedIdx) && parsedIdx >= 0 && parsedIdx <= 3) {
+        nextCorrectIdx = parsedIdx;
+      }
+    }
+
+    const nextEnExp = body.enExplanation !== undefined
+      ? body.enExplanation
+      : (body.explanation !== undefined ? body.explanation : (existing.en?.explanation || existing.explanation || ''));
+    const nextHiExp = body.hiExplanation !== undefined
+      ? body.hiExplanation
+      : (existing.hi?.explanation || nextEnExp);
+
+    const nextSection = body.section !== undefined ? String(body.section).trim() : (existing.section || existing.subject || 'General');
+    const nextSubject = body.subject !== undefined ? String(body.subject).trim() : (existing.subject || nextSection);
+    const nextPassage = body.passage !== undefined ? body.passage : (existing.passage || null);
+
+    const updatedQuestion = {
+      ...existing,
+      id: existing.id || questionId,
+      section: nextSection,
+      subject: nextSubject,
+      passage: nextPassage,
+      text: nextEnText,
+      options: nextEnOptions,
+      correctOptionIndex: nextCorrectIdx,
+      correctOptionText: nextEnOptions[nextCorrectIdx] || nextEnOptions[0],
+      correctAnswer: String.fromCharCode(65 + nextCorrectIdx),
+      explanation: nextEnExp,
+      marks: body.marks !== undefined ? Number(body.marks) : (existing.marks || Number(mock.markingScheme?.correct) || 1),
+      negativeMarks: body.negativeMarks !== undefined ? Number(body.negativeMarks) : (existing.negativeMarks ?? Math.abs(Number(mock.markingScheme?.incorrect) || 0.25)),
+      en: {
+        ...(existing.en || {}),
+        text: nextEnText,
+        passage: nextPassage,
+        options: nextEnOptions,
+        explanation: nextEnExp
+      },
+      hi: {
+        ...(existing.hi || {}),
+        text: nextHiText,
+        passage: nextPassage,
+        options: nextHiOptions,
+        explanation: nextHiExp
+      }
+    };
+
+    const nextQuestions = [...currentQuestions];
+    nextQuestions[targetIdx] = updatedQuestion;
+
+    const integrity = recomputeMockIntegrity(mock, nextQuestions);
+    await db.updateMock(mock.id, integrity);
+
+    const savedQuestion = integrity.questions[targetIdx];
+    return res.json({
+      success: true,
+      message: `Question #${savedQuestion.questionNumber} updated successfully.`,
+      question: {
+        ...savedQuestion,
+        qualityFlags: db.evaluateQuestionFlags(savedQuestion)
+      },
+      mockSummary: {
+        totalQuestions: integrity.totalQuestions,
+        totalMarks: integrity.totalMarks,
+        sections: integrity.sections,
+        flaggedCount: integrity.questions.filter(q => db.evaluateQuestionFlags(q).length > 0).length
+      }
+    });
+  } catch (err) {
+    return sendServerError(res, 'Failed to update question in mock test', err);
+  }
+};
+
+/**
+ * DELETE /api/admin/mocks/:id/questions/:questionId
+ * Deletes a faulty question from a mock test and recalculates numbering, sections, and marks
+ */
+export const deleteQuestionFromMock = async (req, res) => {
+  try {
+    const { id, questionId } = req.params;
+    const mock = await db.getMockById(id);
+    if (!mock) {
+      return res.status(404).json({ error: 'Mock test not found' });
+    }
+
+    const currentQuestions = await db.getQuestionsByMockId(mock.id);
+    const filtered = currentQuestions.filter(
+      (q, idx) => String(q.id || `q_${mock.id}_${idx + 1}`) !== String(questionId)
+    );
+
+    if (filtered.length === currentQuestions.length) {
+      return res.status(404).json({ error: 'Question not found inside this mock test.' });
+    }
+
+    if (filtered.length === 0) {
+      return res.status(400).json({
+        error: 'Cannot remove the last remaining question. Delete the complete mock test instead.'
+      });
+    }
+
+    const integrity = recomputeMockIntegrity(mock, filtered);
+    await db.updateMock(mock.id, integrity);
+
+    const enrichedQuestions = integrity.questions.map(q => ({
+      ...q,
+      qualityFlags: db.evaluateQuestionFlags(q)
+    }));
+
+    return res.json({
+      success: true,
+      message: `Question removed. Mock test now has ${integrity.totalQuestions} question(s).`,
+      mockSummary: {
+        totalQuestions: integrity.totalQuestions,
+        totalMarks: integrity.totalMarks,
+        sections: integrity.sections,
+        flaggedCount: enrichedQuestions.filter(q => q.qualityFlags.length > 0).length
+      },
+      questions: enrichedQuestions
+    });
+  } catch (err) {
+    return sendServerError(res, 'Failed to remove question from mock test', err);
+  }
+};
+
+/**
+ * POST /api/admin/mocks/:id/approve
+ * Approves & publishes a verified mock test into its target exam category
+ */
+export const approveAndPublishMock = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const mock = await db.getMockById(id);
+    if (!mock) {
+      return res.status(404).json({ error: 'Mock test not found' });
+    }
+
+    const questions = await db.getQuestionsByMockId(mock.id);
+    if (!questions || questions.length === 0) {
+      return res.status(400).json({ error: 'Cannot approve a mock test that has 0 questions.' });
+    }
+
+    const { category, targetCategories, title } = req.body || {};
+    const preUpdates = {};
+    if (title && title.trim()) preUpdates.title = title.trim();
+    if (category && category.trim()) {
+      preUpdates.category = category.trim();
+      preUpdates.exam = deriveExamGroup(category.trim());
+    }
+    if (Array.isArray(targetCategories) && targetCategories.length > 0) {
+      preUpdates.targetCategories = targetCategories;
+    }
+
+    if (Object.keys(preUpdates).length > 0) {
+      await db.updateMock(mock.id, preUpdates);
+    }
+
+    const adminIdentity = req.user?.email || req.user?.name || 'Admin';
+    const approved = await db.approveMock(mock.id, adminIdentity);
+
+    return res.json({
+      success: true,
+      message: `Verified & published "${approved.title}" to "${approved.category}"!`,
+      mock: approved
+    });
+  } catch (err) {
+    return sendServerError(res, 'Failed to approve & publish mock test', err);
+  }
+};
+
+/**
+ * POST /api/admin/mocks/approve-bulk
+ * Approves & publishes multiple pending mock tests at once after verification
+ */
+export const approveBulkMocks = async (req, res) => {
+  try {
+    const { mockIds = [], approveAllPending = false } = req.body || {};
+    if (!approveAllPending && (!Array.isArray(mockIds) || mockIds.length === 0)) {
+      return res.status(400).json({ error: 'Select mock tests to approve or specify approveAllPending.' });
+    }
+
+    const adminIdentity = req.user?.email || req.user?.name || 'Admin';
+    const result = await db.approveBulkMocks({ mockIds, approveAllPending }, adminIdentity);
+
+    return res.json({
+      success: true,
+      approvedCount: result.modifiedCount,
+      message: `Approved & published ${result.modifiedCount} mock test(s) into their respective exam categories!`
+    });
+  } catch (err) {
+    return sendServerError(res, 'Failed to approve selected mock tests', err);
+  }
+};
+
+/**
+ * POST /api/admin/mocks/:id/unpublish
+ * Moves a live mock test back to Pending Verification if issues are spotted
+ */
+export const unpublishMock = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const updated = await db.unpublishMock(id);
+    if (!updated) {
+      return res.status(404).json({ error: 'Mock test not found' });
+    }
+
+    return res.json({
+      success: true,
+      message: `"${updated.title}" moved back to Pending Verification and hidden from users.`,
+      mock: updated
+    });
+  } catch (err) {
+    return sendServerError(res, 'Failed to unpublish mock test', err);
   }
 };
 
@@ -439,8 +1315,7 @@ export const getQuestionBank = async (req, res) => {
       pagination: data.pagination
     });
   } catch (err) {
-    console.error('Failed to get question bank:', err);
-    return res.status(500).json({ error: 'Failed to fetch question bank', details: err.message });
+    return sendServerError(res, 'Failed to fetch question bank', err);
   }
 };
 
@@ -491,8 +1366,7 @@ export const ingestToQuestionBank = async (req, res) => {
       saveResult
     });
   } catch (err) {
-    console.error('Ingest to Question Bank error:', err);
-    return res.status(500).json({ error: 'Failed to ingest questions into Question Bank: ' + err.message, details: err.message });
+    return sendServerError(res, 'Failed to ingest questions into Question Bank', err);
   }
 };
 
@@ -516,8 +1390,7 @@ export const updateQuestionInBank = async (req, res) => {
       question: updated
     });
   } catch (err) {
-    console.error('Update question error:', err);
-    return res.status(500).json({ error: 'Failed to update question', details: err.message });
+    return sendServerError(res, 'Failed to update question', err);
   }
 };
 
@@ -538,8 +1411,7 @@ export const deleteQuestionFromBank = async (req, res) => {
       message: 'Question deleted from Question Bank'
     });
   } catch (err) {
-    console.error('Delete question error:', err);
-    return res.status(500).json({ error: 'Failed to delete question', details: err.message });
+    return sendServerError(res, 'Failed to delete question', err);
   }
 };
 
@@ -552,7 +1424,7 @@ export const getExamPatterns = async (req, res) => {
     const patterns = await db.getExamPatterns();
     return res.json({ success: true, patterns });
   } catch (err) {
-    return res.status(500).json({ error: 'Failed to fetch exam patterns', details: err.message });
+    return sendServerError(res, 'Failed to fetch exam patterns', err);
   }
 };
 
@@ -565,7 +1437,7 @@ export const saveExamPattern = async (req, res) => {
     const pattern = await db.saveExamPattern(req.body);
     return res.json({ success: true, pattern });
   } catch (err) {
-    return res.status(500).json({ error: 'Failed to save exam pattern', details: err.message });
+    return sendServerError(res, 'Failed to save exam pattern', err);
   }
 };
 
@@ -594,8 +1466,7 @@ export const checkTestGenerationReadiness = async (req, res) => {
       pattern
     });
   } catch (err) {
-    console.error('Check readiness error:', err);
-    return res.status(500).json({ error: 'Failed to check test generation readiness', details: err.message });
+    return sendServerError(res, 'Failed to check test generation readiness', err);
   }
 };
 
@@ -641,15 +1512,16 @@ export const generateTestsFromBankEndpoint = async (req, res) => {
       examDate
     });
 
-    // Save generated mocks to MongoDB catalog and tag questions
+    // Save generated mocks into Pending Verification (not public until Admin approves)
     for (const m of generated.mocks) {
-      await db.saveMock(m);
+      await db.saveMock(buildPendingMockPayload(m, 'QUESTION_BANK'));
       await db.tagQuestionsUsedInMock(generated.updatedQuestionIds, m.id);
     }
 
     return res.json({
       success: true,
-      message: `Successfully generated and published ${generated.mocks.length} ${testType === 'FULL' ? 'Full Mock Test(s)' : 'Sectional Drill(s)'}!`,
+      status: 'PENDING_REVIEW',
+      message: `Generated ${generated.mocks.length} ${testType === 'FULL' ? 'Full Mock Test(s)' : 'Sectional Drill(s)'} in Pending Verification! Review questions and approve to publish.`,
       count: generated.mocks.length,
       mocks: generated.mocks.map(m => ({
         id: m.id,
@@ -662,7 +1534,26 @@ export const generateTestsFromBankEndpoint = async (req, res) => {
       }))
     });
   } catch (err) {
-    console.error('Generate tests error:', err);
-    return res.status(400).json({ error: err.message });
+    if (/Insufficient questions|invalid|required/i.test(err?.message || '')) {
+      return res.status(400).json({ error: err.message, referenceId: req.id });
+    }
+    return sendServerError(res, 'Failed to generate tests from question bank', err);
+  }
+};
+
+/**
+ * Clear All Data from Question Bank (as requested by Admin)
+ */
+export const clearEntireQuestionBank = async (req, res) => {
+  try {
+    const { category } = req.body || {};
+    const result = await db.clearQuestionBank(category);
+    return res.json({
+      success: true,
+      message: `Question Bank cleared successfully. Deleted ${result.deletedCount} question(s).`,
+      deletedCount: result.deletedCount
+    });
+  } catch (err) {
+    return sendServerError(res, 'Failed to clear Question Bank', err);
   }
 };

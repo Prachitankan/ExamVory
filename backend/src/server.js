@@ -2,8 +2,9 @@ import express from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';
 import routes from './routes/index.js';
-import { connectDB } from './config/db.js';
+import { connectDB, closeDB } from './config/db.js';
 import { db } from './models/db.js';
+import { getAllowedOrigins, isProduction, redactSensitiveText, sendServerError } from './config/security.js';
 import {
   enforceSecureHeadersAndMethods,
   authRateLimiter,
@@ -13,15 +14,25 @@ import {
 dotenv.config();
 
 const app = express();
+app.disable('x-powered-by');
+app.set('trust proxy', 1);
 const DEFAULT_PORT = parseInt(process.env.PORT || '5000', 10);
 
 // 1. Post-eMudhra HTTP Request & Security Hardening
 app.use(enforceSecureHeadersAndMethods);
 app.use(antiReplayValidator);
 
-// 2. CORS Policy (Explicit Allowed Headers & Methods)
+// 2. CORS Policy (Origin-Restricted in Production)
+const allowedOrigins = getAllowedOrigins();
 app.use(cors({
-  origin: '*',
+  origin: (origin, callback) => {
+    if (!origin) return callback(null, true);
+    const normalized = origin.replace(/\/+$/, '');
+    if (allowedOrigins.has(normalized) || (!isProduction() && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(normalized))) {
+      return callback(null, true);
+    }
+    return callback(new Error('Not allowed by CORS'));
+  },
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowedHeaders: [
     'Content-Type',
@@ -44,7 +55,7 @@ app.use((req, res, next) => {
   res.on('finish', () => {
     const duration = Date.now() - start;
     const reqId = req.id || 'N/A';
-    console.log(`[${new Date().toISOString().split('T')[1].slice(0, 8)}] [${reqId.slice(0, 8)}] ${req.method} ${req.originalUrl} ${res.statusCode} - ${duration}ms`);
+    console.log(`[${new Date().toISOString().split('T')[1].slice(0, 8)}] [${reqId.slice(0, 8)}] ${req.method} ${redactSensitiveText(req.originalUrl)} ${res.statusCode} - ${duration}ms`);
   });
   next();
 });
@@ -76,30 +87,26 @@ app.get('/api/security/compliance', (req, res) => {
 // Root route
 app.get('/', (req, res) => {
   res.json({
-    name: 'FreeMockMaster API',
-    description: 'REST API for DSSSB, SSC & Railway mock exams, rank calculator & test simulation engine',
-    securityStandards: 'CERT-In / CCA post-eMudhra compliance active',
-    endpoints: {
-      health: '/api/health',
-      securityCompliance: '/api/security/compliance',
-      mocks: '/api/mocks',
-      userDashboard: '/api/user/dashboard',
-      adminOverview: '/api/admin/overview',
-      calculator: '/api/calculator/rank',
-      reviews: '/api/reviews'
-    }
+    name: 'Study Nation API',
+    status: 'operational',
+    description: 'REST API for All Government Exam CBT Mock Tests & Analytics'
   });
 });
 
 // 404 handler
 app.use((req, res) => {
-  res.status(404).json({ error: `Cannot ${req.method} ${req.url}` });
+  res.status(404).json({ error: 'Endpoint not found' });
 });
 
 // Error handling middleware
 app.use((err, req, res, next) => {
-  console.error('Unhandled server error:', err);
-  res.status(500).json({ error: 'Internal server error', message: err.message });
+  if (err?.message === 'Not allowed by CORS') {
+    return res.status(403).json({
+      error: 'Origin blocked by CORS policy',
+      referenceId: req.id
+    });
+  }
+  return sendServerError(res, 'Internal server error', err, err?.status || 500);
 });
 
 let currentServer = null;
@@ -109,7 +116,7 @@ const MAX_RETRIES = 3;
 function startServer(port) {
   currentServer = app.listen(port, () => {
     console.log(`===============================================`);
-    console.log(`🚀 FreeMockMaster Backend running on http://localhost:${port}`);
+    console.log(`🚀 Study Nation Backend running on http://localhost:${port}`);
     console.log(`📡 Health Check: http://localhost:${port}/api/health`);
     console.log(`🛡️  Security Compliance: http://localhost:${port}/api/security/compliance`);
     console.log(`🎯 Mock Tests Catalog: http://localhost:${port}/api/mocks`);
@@ -136,12 +143,15 @@ function startServer(port) {
   });
 }
 
-function cleanupAndExit() {
-  if (currentServer) {
-    currentServer.close(() => {
-      process.exit(0);
-    });
-  } else {
+async function cleanupAndExit() {
+  try {
+    if (currentServer) {
+      await new Promise((resolve) => currentServer.close(resolve));
+    }
+    await closeDB();
+  } catch (err) {
+    console.error('Error during shutdown:', err);
+  } finally {
     process.exit(0);
   }
 }
@@ -151,12 +161,12 @@ process.on('SIGTERM', cleanupAndExit);
 process.on('SIGUSR2', cleanupAndExit);
 
 // Graceful error protection to prevent server termination
-process.on('unhandledRejection', (reason, promise) => {
-  console.error('⚠️ [Server] Unhandled Promise Rejection intercepted:', reason);
+process.on('unhandledRejection', (reason) => {
+  console.error('⚠️ [Server] Unhandled Promise Rejection intercepted:', redactSensitiveText(reason?.message || String(reason || '')));
 });
 
 process.on('uncaughtException', (err) => {
-  console.error('⚠️ [Server] Uncaught Exception intercepted:', err.message, err.stack);
+  console.error('⚠️ [Server] Uncaught Exception intercepted:', redactSensitiveText(err?.message || ''));
 });
 
 // Initialize database and start server
@@ -165,7 +175,7 @@ async function init() {
     await connectDB();
     await db.seedInitialData();
   } catch (err) {
-    console.warn('Initial DB setup notice:', err.message);
+    console.warn('Initial DB setup notice:', redactSensitiveText(err?.message || ''));
   }
   startServer(DEFAULT_PORT);
 }

@@ -1,26 +1,28 @@
+import crypto from 'crypto';
 import { createRequire } from 'module';
 import { computeContentHash, createSlotKey, extractQuestionSignatures } from './deduplication.js';
+import { redactSensitiveText } from '../config/security.js';
 const require = createRequire(import.meta.url);
 const { PDFParse } = require('pdf-parse');
 
 /**
- * Standard DSSSB 5-Subject Mapping & Canonical Ordering
+ * Standard Multi-Exam Subject Mapping & Canonical Ordering
  */
 export const DSSSB_SUBJECT_ALIASES = [
   {
     key: 'GA',
     canonical: 'General Awareness',
-    patterns: [/general awareness/i, /general studies/i, /samanya jankari/i]
+    patterns: [/general awareness/i, /general studies/i, /samanya jankari/i, /gk/i, /current affairs/i]
   },
   {
     key: 'GI',
     canonical: 'General Intelligence and Reasoning Ability',
-    patterns: [/reasoning/i, /general intelligence/i, /analytical ability/i, /tarkshakti/i]
+    patterns: [/reasoning/i, /general intelligence/i, /analytical ability/i, /tarkshakti/i, /logical/i]
   },
   {
     key: 'QA',
     canonical: 'Arithmetical and Numerical Ability',
-    patterns: [/arithmetic/i, /numerical/i, /quantitative/i, /mathematics/i, /ankganit/i]
+    patterns: [/arithmetic/i, /numerical/i, /quantitative/i, /mathematics/i, /ankganit/i, /maths/i, /quant/i]
   },
   {
     key: 'HI',
@@ -33,6 +35,20 @@ export const DSSSB_SUBJECT_ALIASES = [
     patterns: [/english/i]
   }
 ];
+
+/**
+ * Derives the high-level exam group from category string
+ */
+export function deriveExamGroup(category = '') {
+  if (!category) return 'DSSSB';
+  const c = category.toUpperCase();
+  if (c.includes('SSC')) return 'SSC';
+  if (c.includes('RRB') || c.includes('RAILWAY')) return 'RAILWAYS';
+  if (c.includes('IBPS') || c.includes('SBI') || c.includes('BANK')) return 'BANKING';
+  if (c.includes('UPSC') || c.includes('PSC') || c.includes('PCS')) return 'STATE_PSC';
+  if (c.includes('DSSSB')) return 'DSSSB';
+  return 'OTHER';
+}
 
 /**
  * Identifies the canonical subject from raw section titles
@@ -105,9 +121,14 @@ export function cleanHtmlText(raw) {
 }
 
 /**
- * Normalizes exam subject/name into professional DSSSB titles
+ * Normalizes exam subject/name into professional titles across all exams
+ * Does NOT force "DSSSB" if the category or target exam is SSC, RRB, Banking, etc.
  */
-export function normalizeExamName(rawSubject, originalFilename = '') {
+export function normalizeExamName(rawSubject, originalFilename = '', explicitCategory = '') {
+  if (explicitCategory && explicitCategory.trim()) {
+    return explicitCategory.trim();
+  }
+
   let name = (rawSubject || '').trim();
 
   if (!name || name.length < 3) {
@@ -118,7 +139,15 @@ export function normalizeExamName(rawSubject, originalFilename = '') {
       .trim();
   }
 
-  if (!name) name = 'Assistant Section Officer';
+  if (!name) return 'Competitive Exam Practice';
+
+  // Multi-exam checks:
+  if (/ssc\s*cgl/i.test(name)) return 'SSC CGL (Combined Graduate Level)';
+  if (/ssc\s*chsl/i.test(name)) return 'SSC CHSL (10+2 Level)';
+  if (/ssc\s*mts/i.test(name)) return 'SSC MTS / Havaldar';
+  if (/ssc/i.test(name)) return name.toUpperCase().startsWith('SSC') ? name : `SSC ${name}`;
+  if (/rrb|railway|ntpc/i.test(name)) return name.toUpperCase().startsWith('RRB') ? name : `RRB ${name}`;
+  if (/ibps|sbi|bank/i.test(name)) return name;
 
   if (/assistant section officer/i.test(name)) {
     return 'DSSSB Assistant Section Officer (ASO)';
@@ -141,11 +170,11 @@ export function normalizeExamName(rawSubject, originalFilename = '') {
   if (/patwari|head clerk/i.test(name)) {
     return 'DSSSB Patwari / Head Clerk';
   }
-  if (/mts|multi tasking/i.test(name)) {
+  if (/mts|multi tasking/i.test(name) && /dsssb/i.test(name)) {
     return 'DSSSB Multi Tasking Staff (MTS)';
   }
 
-  return name.toUpperCase().startsWith('DSSSB') ? name : `DSSSB ${name}`;
+  return name;
 }
 
 /**
@@ -167,7 +196,6 @@ export function inferShift(shiftTiming) {
 
 /**
  * Parses TCS iON / DigiALM HTML Answer Key
- * Captures 200 questions, green-tick verified options, comprehension passages, and diagrams.
  */
 export function parseDigiAlmHtml(content) {
   const dateMatch =
@@ -223,7 +251,6 @@ export function parseDigiAlmHtml(content) {
         qBlock.match(/Chosen Option\s*[:\-]?\s*([1-4])/i);
       const chosenOption = chosenMatch ? parseInt(chosenMatch[1], 10) - 1 : null;
 
-      // Extract Comprehension Passage / Direction if present in the question block
       let passage = '';
       const compMatch = qBlock.match(/<td[^>]*colspan=["']2["'][^>]*style=["'][^"']*text-align:\s*left[^"']*["'][^>]*>([\s\S]*?)<\/td>/i);
       if (compMatch && (qBlock.includes('Comprehension:') || qBlock.includes('गद्यांश') || qBlock.includes('Direction') || qBlock.includes('निर्देश'))) {
@@ -238,7 +265,6 @@ export function parseDigiAlmHtml(content) {
         rawQText = qNumMatch[2];
       }
 
-      // Options matching rightAns and wrngAns
       const optRegex = /<td[^>]*class=["'](rightAns|wrngAns)[^"']*["'][^>]*>([\s\S]*?)<\/td>/gi;
       const options = [];
       let correctOptIdx = -1;
@@ -270,14 +296,13 @@ export function parseDigiAlmHtml(content) {
 
       const cleanStatement = cleanHtmlText(rawQText) || `Question ${globalQNum}`;
 
-      // Assemble full display text with passage if available
       let fullQuestionText = cleanStatement;
       if (passage) {
         fullQuestionText = `<strong>Comprehension / Passage:</strong>\n${passage}\n\n<strong>Question:</strong>\n${cleanStatement}`;
       }
 
       parsedQuestions.push({
-        id: `q_${globalQNum}`,
+        id: `q_${crypto.randomUUID()}`,
         questionNumber: globalQNum,
         localQuestionNumber: localQNum,
         section: formattedSection,
@@ -371,9 +396,289 @@ export async function parsePaperFromUrl(url) {
 }
 
 /**
- * Parses a TCS iON / DSSSB Answer Key PDF buffer
+ * Parses generic numbered questions from extracted PDF text
+ * Supports both single-line and multiline options, bilingual text, and Correct Ans tags
  */
-export async function parseMockPdf(pdfBuffer, originalFilename = '') {
+export function extractGenericQuestionsFromText(fullText, options = {}) {
+  const defaultSubject = options.subject || 'General Awareness';
+  const questions = [];
+
+  // Match question headers like: 1. or Q.1 or Q1. or Question 1:
+  const qRegex = /(?:^|\n)\s*(?:Q(?:uestion)?\.?\s*(\d+)|\b(\d+)\.)\s+([\s\S]*?)(?=(?:^|\n)\s*(?:Q(?:uestion)?\.?\s*\d+|\b\d+\.)\s+|$)/gi;
+  let match;
+  let qNum = 1;
+
+  while ((match = qRegex.exec(fullText)) !== null) {
+    const rawNum = parseInt(match[1] || match[2], 10);
+    const body = match[3].trim();
+    if (!body || body.length < 5) continue;
+
+    // Check for Answer line: Correct Ans: B or Ans: (B) or Correct: 2 or उत्तर: C
+    let correctOptIdx = 0;
+    const ansMatch = body.match(/(?:Correct\s*Ans(?:wer)?|Ans(?:wer)?|Correct(?:\s*Option)?|उत्तर)\s*[:\-]?\s*\(?([A-Da-d1-4])\)?/i);
+    if (ansMatch) {
+      const a = ansMatch[1].toUpperCase();
+      if (a === 'A' || a === '1') correctOptIdx = 0;
+      else if (a === 'B' || a === '2') correctOptIdx = 1;
+      else if (a === 'C' || a === '3') correctOptIdx = 2;
+      else if (a === 'D' || a === '4') correctOptIdx = 3;
+    }
+
+    const cleanBody = body.replace(/(?:Correct\s*Ans(?:wer)?|Ans(?:wer)?|Correct(?:\s*Option)?|उत्तर)\s*[:\-]?\s*\(?[A-Da-d1-4]\)?/gi, '').trim();
+
+    // Detect options: (A), (B), (C), (D) horizontally or vertically
+    const optRegex = /\(([A-D1-4])\)\s*([\s\S]*?)(?=\([A-D1-4]\)|$)/gi;
+    const optionsFound = [];
+    let optM;
+    let firstOptIndex = -1;
+
+    while ((optM = optRegex.exec(cleanBody)) !== null) {
+      if (firstOptIndex < 0) firstOptIndex = optM.index;
+      optionsFound.push(optM[2].trim());
+    }
+
+    // Fallback if options use A. B. C. D. or 1. 2. 3. 4.
+    if (optionsFound.length < 4) {
+      const altOptRegex = /(?:^|\s{2,}|\n)(?:[A-D1-4]\.|\([A-D1-4]\))\s*([^\n\r]+)/g;
+      const altOpts = [];
+      let am;
+      while ((am = altOptRegex.exec(cleanBody)) !== null) {
+        altOpts.push(am[1].trim());
+      }
+      if (altOpts.length >= 4) {
+        optionsFound.length = 0;
+        optionsFound.push(...altOpts.slice(0, 4));
+      }
+    }
+
+    while (optionsFound.length < 4) {
+      optionsFound.push(`Option ${optionsFound.length + 1}`);
+    }
+
+    let statement = (firstOptIndex > 0 ? cleanBody.slice(0, firstOptIndex) : cleanBody)
+      .replace(/--\s*\d+\s*of\s*\d+\s*--/gi, '')
+      .replace(/Page\s*[-:]?\s*\d+/gi, '')
+      .replace(/testbook|Enroll in Testbook|Google Play/gi, '')
+      .trim();
+
+    if (!statement || statement.length < 3) continue;
+
+    questions.push({
+      id: `q_${crypto.randomUUID()}`,
+      questionNumber: qNum,
+      localQuestionNumber: qNum,
+      subject: defaultSubject,
+      section: defaultSubject,
+      text: statement,
+      options: optionsFound.slice(0, 4),
+      correctOptionIndex: correctOptIdx,
+      correctOptionText: optionsFound[correctOptIdx] || optionsFound[0],
+      marks: Number(options.correctMarks) || 1,
+      negativeMarks: options.negativeMarks !== undefined ? Number(options.negativeMarks) : 0.25,
+      en: { text: statement, options: optionsFound.slice(0, 4) },
+      hi: { text: statement, options: optionsFound.slice(0, 4) }
+    });
+
+    qNum++;
+  }
+
+  return questions;
+}
+
+/**
+ * Intelligent Multi-Shift Compilation Parser
+ * Scans multi-paper compilation PDFs (e.g. SSC CGL All Shift Compilation, RRB All Shift, etc.)
+ * Separates shifts by header tags like "SSC CGL 2026 (HELD ON: 30 SEP 2026 SHIFT 2)"
+ */
+export function parseMultiShiftCompilationText(fullText, options = {}) {
+  const shiftRegex = /(?:^|\n)\s*([^\r\n()]+?)\s*(?:(\d{4}))?\s*\(\s*(?:HELD\s*ON|DATE)?\s*[:\-]?\s*([0-9]{1,2}\s+[A-Za-z]{3,9}\s+[0-9]{4}|[0-9]{1,2}[\/\-][0-9]{1,2}[\/\-][0-9]{2,4})\s*(?:(?:,|–|-)?\s*(SHIFT\s*[0-9A-Za-z]+|MORNING|EVENING|AFTERNOON))?\s*\)/gi;
+
+  const headerMatches = [];
+  let m;
+  while ((m = shiftRegex.exec(fullText)) !== null) {
+    headerMatches.push({
+      index: m.index,
+      rawHeader: m[0],
+      rawExam: m[1].replace(/testbook|Enroll|page\s*\d+/gi, '').trim(),
+      year: m[2] ? parseInt(m[2], 10) : null,
+      date: m[3].trim(),
+      shift: m[4] ? m[4].replace(/shift\s*/i, 'Shift ').trim() : 'Shift 1'
+    });
+  }
+
+  if (headerMatches.length === 0) {
+    return null;
+  }
+
+  // Deduplicate consecutive identical headers (often repeated at the top of every page of that shift)
+  const uniqueShifts = [];
+  for (let i = 0; i < headerMatches.length; i++) {
+    const cur = headerMatches[i];
+    const prev = uniqueShifts[uniqueShifts.length - 1];
+    if (!prev || prev.date !== cur.date || prev.shift.toLowerCase() !== cur.shift.toLowerCase()) {
+      uniqueShifts.push(cur);
+    }
+  }
+
+  const parsedShifts = [];
+  for (let i = 0; i < uniqueShifts.length; i++) {
+    const cur = uniqueShifts[i];
+    const startIndex = cur.index;
+    const nextShift = uniqueShifts[i + 1];
+    const endIndex = nextShift ? nextShift.index : fullText.length;
+    const shiftChunkText = fullText.slice(startIndex, endIndex);
+
+    const shiftData = parseQuestionsFromShiftText(shiftChunkText, cur, options);
+    if (shiftData && shiftData.questions.length > 0) {
+      parsedShifts.push(shiftData);
+    }
+  }
+
+  return parsedShifts.length > 0 ? parsedShifts : null;
+}
+
+/**
+ * Parses individual questions and sections within a shift block
+ */
+export function parseQuestionsFromShiftText(shiftText, headerMeta, options = {}) {
+  const rawExam = headerMeta.rawExam || options.category || 'SSC CGL';
+  const examGroup = deriveExamGroup(rawExam);
+  const normalizedCategory = normalizeExamName(rawExam, '', options.category);
+  const examYear = headerMeta.year || (headerMeta.date.match(/\d{4}/) ? parseInt(headerMeta.date.match(/\d{4}/)[0], 10) : new Date().getFullYear());
+  const examDate = headerMeta.date;
+  const shift = headerMeta.shift;
+
+  // Split questions: Question numbering (1., 2., 101., etc.)
+  const qBlocks = shiftText.split(/(?:^|\n)\s*(?=(?:Q(?:uestion)?\.?\s*\d+|\b\d+\.)\s+)/i);
+
+  const questions = [];
+  let curSubject = 'General Intelligence and Reasoning Ability';
+  let curSectionName = 'General Intelligence & Reasoning';
+  const sectionsFound = new Set();
+
+  for (const block of qBlocks) {
+    if (!block || block.length < 10) continue;
+
+    // Check if section header precedes the question
+    for (const subAlias of DSSSB_SUBJECT_ALIASES) {
+      for (const pat of subAlias.patterns) {
+        if (pat.test(block.slice(0, 120))) {
+          curSubject = subAlias.canonical;
+          curSectionName = subAlias.canonical;
+          break;
+        }
+      }
+    }
+    sectionsFound.add(curSectionName);
+
+    const qMatch = block.match(/(?:^|\n)\s*(?:Q(?:uestion)?\.?\s*(\d+)|\b(\d+)\.)\s+([\s\S]+)/i);
+    if (!qMatch) continue;
+
+    const content = qMatch[3].trim();
+
+    // Correct Ans detection
+    const ansMatch = content.match(/(?:Correct\s*Ans(?:wer)?|Ans(?:wer)?|Correct(?:\s*Option)?|उत्तर)\s*[:\-]?\s*\(?([A-Da-d1-4])\)?/i);
+    let correctOptIdx = 0;
+    if (ansMatch) {
+      const a = ansMatch[1].toUpperCase();
+      if (a === 'A' || a === '1') correctOptIdx = 0;
+      else if (a === 'B' || a === '2') correctOptIdx = 1;
+      else if (a === 'C' || a === '3') correctOptIdx = 2;
+      else if (a === 'D' || a === '4') correctOptIdx = 3;
+    }
+
+    const cleanBody = content.replace(/(?:Correct\s*Ans(?:wer)?|Ans(?:wer)?|Correct(?:\s*Option)?|उत्तर)\s*[:\-]?\s*\(?[A-Da-d1-4]\)?/gi, '').trim();
+
+    const optRegex = /\(([A-D1-4])\)\s*([\s\S]*?)(?=\([A-D1-4]\)|$)/gi;
+    const options = [];
+    let optM;
+    let firstOptIndex = -1;
+
+    while ((optM = optRegex.exec(cleanBody)) !== null) {
+      if (firstOptIndex < 0) firstOptIndex = optM.index;
+      options.push(optM[2].trim());
+    }
+
+    if (options.length < 4) {
+      const altOptRegex = /(?:^|\s{2,}|\n)(?:[A-D1-4]\.|\([A-D1-4]\))\s*([^\n\r]+)/g;
+      const altOpts = [];
+      let am;
+      while ((am = altOptRegex.exec(cleanBody)) !== null) {
+        altOpts.push(am[1].trim());
+      }
+      if (altOpts.length >= 4) {
+        options.length = 0;
+        options.push(...altOpts.slice(0, 4));
+      }
+    }
+
+    while (options.length < 4) {
+      options.push(`Option ${options.length + 1}`);
+    }
+
+    const questionText = (firstOptIndex > 0 ? cleanBody.slice(0, firstOptIndex) : cleanBody)
+      .replace(/--\s*\d+\s*of\s*\d+\s*--/gi, '')
+      .replace(/Page\s*[-:]?\s*\d+/gi, '')
+      .replace(/testbook|Enroll in Testbook|Google Play/gi, '')
+      .trim();
+
+    if (!questionText || questionText.length < 3) continue;
+
+    const globalNum = questions.length + 1;
+    const localNum = (questions.length % 25) + 1;
+
+    questions.push({
+      id: `q_${crypto.randomUUID()}`,
+      questionNumber: globalNum,
+      localQuestionNumber: localNum,
+      subject: curSubject,
+      section: curSectionName,
+      text: questionText,
+      options: options.slice(0, 4),
+      correctOptionIndex: correctOptIdx,
+      correctOptionText: options[correctOptIdx] || options[0],
+      marks: examGroup === 'SSC' ? 2 : 1,
+      negativeMarks: examGroup === 'SSC' ? 0.50 : 0.25,
+      en: { text: questionText, options: options.slice(0, 4) },
+      hi: { text: questionText, options: options.slice(0, 4) }
+    });
+  }
+
+  // Ensure canonical 4-section assignment if SSC 100 questions
+  if (questions.length >= 100 && examGroup === 'SSC') {
+    const sscOrder = [
+      'General Intelligence and Reasoning Ability',
+      'General Awareness',
+      'Arithmetical and Numerical Ability',
+      'English Language and Comprehension'
+    ];
+    questions.forEach((q, idx) => {
+      const secIdx = Math.min(3, Math.floor(idx / 25));
+      q.subject = sscOrder[secIdx];
+      q.section = sscOrder[secIdx];
+      q.localQuestionNumber = (idx % 25) + 1;
+      q.questionNumber = idx + 1;
+    });
+  }
+
+  return {
+    examName: normalizedCategory,
+    category: normalizedCategory,
+    exam: examGroup,
+    examDate,
+    examYear,
+    shift,
+    shiftTiming: examGroup === 'SSC' ? '60 Mins (15 Min / Section)' : (examGroup === 'BANKING' ? '60 Mins (20 Min / Section)' : '120 Mins Combined'),
+    totalQuestions: questions.length,
+    sections: Array.from(sectionsFound),
+    questions
+  };
+}
+
+/**
+ * Parses a TCS iON / Competitive Exam PDF buffer with memory safety & page cleanup
+ */
+export async function parseMockPdf(pdfBuffer, originalFilename = '', options = {}) {
   // If buffer is HTML or text, handle as HTML
   const rawPrefix = pdfBuffer.slice(0, 100).toString('utf8');
   if (rawPrefix.includes('<html') || rawPrefix.includes('<!DOCTYPE') || originalFilename.endsWith('.html') || originalFilename.endsWith('.htm')) {
@@ -381,206 +686,255 @@ export async function parseMockPdf(pdfBuffer, originalFilename = '') {
   }
 
   const p = new PDFParse(new Uint8Array(pdfBuffer));
-  const doc = await p.load();
-  const textResult = await p.getText();
-  const fullText = textResult.text || '';
+  let fullText = '';
+  let doc = null;
+
+  try {
+    const textResult = await p.getText();
+    fullText = textResult?.text || '';
+    doc = await p.load();
+  } catch (err) {
+    console.warn('[pdfParser] PDFParse load warning:', redactSensitiveText(err.message));
+  }
+
+  // Check if PDF is a compilation or contains multi-shift headers (e.g. All Shift Compilation PDF)
+  const multiShifts = parseMultiShiftCompilationText(fullText, options);
+  if (multiShifts && multiShifts.length > 0) {
+    try {
+      await p.destroy();
+    } catch {}
+    return {
+      isMultiShift: true,
+      shifts: multiShifts,
+      totalShifts: multiShifts.length,
+      totalQuestions: multiShifts.reduce((acc, s) => acc + s.questions.length, 0),
+      examName: multiShifts[0].examName,
+      category: options.category || multiShifts[0].category,
+      exam: multiShifts[0].exam,
+      fileHash: computeContentHash(pdfBuffer)
+    };
+  }
 
   // 1. Extract Exam Metadata
   const examDateMatch = fullText.match(/Test Date\s*[:\-]?\s*([0-9]{1,2}[\/\-][0-9]{1,2}[\/\-][0-9]{2,4})/i);
   const examTimeMatch = fullText.match(/Test Time\s*[:\-]?\s*([0-9]{1,2}:[0-9]{2}\s*(?:AM|PM)\s*-\s*[0-9]{1,2}:[0-9]{2}\s*(?:AM|PM))/i);
   const subjectMatch = fullText.match(/Subject\s*[:\-]?\s*([^\r\n]+)/i);
 
-  const examDate = examDateMatch ? examDateMatch[1].trim() : new Date().toLocaleDateString('en-GB');
-  const shiftTiming = examTimeMatch ? examTimeMatch[1].trim() : '09:00 AM - 11:00 AM';
-  const examName = normalizeExamName(subjectMatch ? subjectMatch[1].trim() : '', originalFilename);
-  const shift = inferShift(shiftTiming);
+  const examDate = options.examDate || (examDateMatch ? examDateMatch[1].trim() : new Date().toLocaleDateString('en-GB'));
+  const shiftTiming = options.shiftTiming || (examTimeMatch ? examTimeMatch[1].trim() : '09:00 AM - 11:00 AM');
+  const shift = options.shift || inferShift(shiftTiming);
+  const examName = options.category || normalizeExamName(subjectMatch ? subjectMatch[1].trim() : '', originalFilename, options.category);
 
-  // 2. Extract Questions with Green Ticks page by page
+  // 2. Extract Questions
   const allParsedQuestions = [];
-  let curSectionSubject = 'General Awareness';
-  let sectionIndex = 1;
-  let localQNum = 0;
-  let globalQNum = 1;
+  const isTcsIon = /Question ID\s*[:\-]?\s*[0-9]+/i.test(fullText) || (/Q\.\s*[0-9]+/i.test(fullText) && /Chosen Option/i.test(fullText));
 
-  for (let pageNum = 1; pageNum <= doc.numPages; pageNum++) {
-    try {
-      const page = await doc.getPage(pageNum);
-      const textContent = await page.getTextContent();
-      let ops = { fnArray: [], argsArray: [] };
+  // If TCS iON document has a moderate page count (<= 35 pages), we can extract exact tick coordinates safely
+  if (doc && doc.numPages && doc.numPages <= 35 && isTcsIon) {
+    let curSectionSubject = options.subject || 'General Awareness';
+    let sectionIndex = 1;
+    let localQNum = 0;
+    let globalQNum = 1;
+
+    for (let pageNum = 1; pageNum <= doc.numPages; pageNum++) {
+      let page = null;
       try {
-        ops = (await page.getOperatorList()) || { fnArray: [], argsArray: [] };
-      } catch (opErr) {
-        // Fallback if font or operator list fails on custom PDFs
-      }
+        page = await doc.getPage(pageNum);
+        const textContent = await page.getTextContent();
+        let ops = { fnArray: [], argsArray: [] };
+        try {
+          ops = (await page.getOperatorList()) || { fnArray: [], argsArray: [] };
+        } catch {
+          // ignore font/operator warnings on custom pages
+        }
 
-      let curTransform = [1, 0, 0, 1, 0, 0];
-      const ticks = [];
-      const fnArray = ops.fnArray || [];
-      const argsArray = ops.argsArray || [];
-      for (let i = 0; i < fnArray.length; i++) {
-        const fn = fnArray[i];
-        const args = argsArray[i];
-        if (fn === 12 || fn === 11) curTransform = args;
-        if (fn === 85 && args) {
-          const [img, w, h] = args;
-          if ((w === 16 && h === 16) || (typeof img === 'string' && img.endsWith('_3'))) {
-            ticks.push({ y: Math.round(curTransform[5]), x: Math.round(curTransform[4]) });
+        let curTransform = [1, 0, 0, 1, 0, 0];
+        const ticks = [];
+        const fnArray = ops.fnArray || [];
+        const argsArray = ops.argsArray || [];
+
+        for (let i = 0; i < fnArray.length; i++) {
+          const fn = fnArray[i];
+          const args = argsArray[i];
+          if (fn === 12 || fn === 11) curTransform = args;
+          if (fn === 85 && args) {
+            const [img, w, h] = args;
+            if ((w === 16 && h === 16) || (typeof img === 'string' && img.endsWith('_3'))) {
+              ticks.push({ y: Math.round(curTransform[5]), x: Math.round(curTransform[4]) });
+            }
           }
         }
-      }
 
-    const items = textContent.items
-      .map(it => ({
-        str: it.str.trim(),
-        y: Math.round(it.transform[5]),
-        x: Math.round(it.transform[4])
-      }))
-      .filter(it => it.str);
+        const items = textContent.items
+          .map(it => ({
+            str: it.str.trim(),
+            y: Math.round(it.transform[5]),
+            x: Math.round(it.transform[4])
+          }))
+          .filter(it => it.str);
 
-    for (const it of items) {
-      const m = it.str.match(/Section\s*:\s*(.+)/i);
-      if (m && m[1].trim()) {
-        curSectionSubject = identifySubject(m[1].trim());
-      }
-    }
-
-    const qMarkers = [];
-    for (let i = 0; i < items.length; i++) {
-      const match = items[i].str.match(/^Q\.([0-9]+)/i);
-      if (match) {
-        qMarkers.push({
-          qNum: parseInt(match[1], 10),
-          y: items[i].y,
-          index: i
-        });
-      }
-    }
-
-    for (let k = 0; k < qMarkers.length; k++) {
-      const marker = qMarkers[k];
-      const nextY = k < qMarkers.length - 1 ? qMarkers[k + 1].y : -9999;
-
-      if (marker.qNum === 1 && localQNum >= 15) {
-        sectionIndex++;
-        localQNum = 0;
-        if (curSectionSubject === 'General Awareness' && sectionIndex === 2) {
-          curSectionSubject = 'General Intelligence and Reasoning Ability';
-        } else if (sectionIndex === 3) {
-          curSectionSubject = 'Arithmetical and Numerical Ability';
-        } else if (sectionIndex === 4) {
-          curSectionSubject = 'English Language and Comprehension';
-        } else if (sectionIndex === 5) {
-          curSectionSubject = 'Hindi Language and Comprehension';
+        for (const it of items) {
+          const m = it.str.match(/Section\s*:\s*(.+)/i);
+          if (m && m[1].trim()) {
+            curSectionSubject = options.subject || identifySubject(m[1].trim());
+          }
         }
-      }
 
-      localQNum++;
+        const qMarkers = [];
+        for (let i = 0; i < items.length; i++) {
+          const match = items[i].str.match(/^Q\.([0-9]+)/i);
+          if (match) {
+            qMarkers.push({
+              qNum: parseInt(match[1], 10),
+              y: items[i].y,
+              index: i
+            });
+          }
+        }
 
-      const qItems = items.filter(it => it.y <= marker.y && it.y > nextY);
+        for (let k = 0; k < qMarkers.length; k++) {
+          const marker = qMarkers[k];
+          const nextY = k < qMarkers.length - 1 ? qMarkers[k + 1].y : -9999;
 
-      let qTextParts = [];
-      let inOptions = false;
-      let optItems = [];
-      let qId = `qid_${globalQNum}`;
-      let chosenOpt = null;
+          if (marker.qNum === 1 && localQNum >= 15 && !options.subject) {
+            sectionIndex++;
+            localQNum = 0;
+            if (curSectionSubject === 'General Awareness' && sectionIndex === 2) {
+              curSectionSubject = 'General Intelligence and Reasoning Ability';
+            } else if (sectionIndex === 3) {
+              curSectionSubject = 'Arithmetical and Numerical Ability';
+            } else if (sectionIndex === 4) {
+              curSectionSubject = 'English Language and Comprehension';
+            } else if (sectionIndex === 5) {
+              curSectionSubject = 'Hindi Language and Comprehension';
+            }
+          }
 
-      for (const it of qItems) {
-        if (/^Q\.[0-9]+/i.test(it.str)) continue;
-        const optMatch = it.str.match(/^(?:Ans\s*)?([1-4])\./i);
-        if (optMatch) {
-          inOptions = true;
-          optItems.push({
-            optNum: parseInt(optMatch[1], 10),
-            y: it.y,
-            text: it.str.replace(/^(?:Ans\s*)?[1-4]\.\s*/, '')
+          localQNum++;
+
+          const qItems = items.filter(it => it.y <= marker.y && it.y > nextY);
+          let qTextParts = [];
+          let inOptions = false;
+          let optItems = [];
+          let qId = `qid_${globalQNum}`;
+          let chosenOpt = null;
+
+          for (const it of qItems) {
+            if (/^Q\.[0-9]+/i.test(it.str)) continue;
+            const optMatch = it.str.match(/^(?:Ans\s*)?([1-4])\./i);
+            if (optMatch) {
+              inOptions = true;
+              optItems.push({
+                optNum: parseInt(optMatch[1], 10),
+                y: it.y,
+                text: it.str.replace(/^(?:Ans\s*)?[1-4]\.\s*/, '')
+              });
+              continue;
+            }
+            if (/Question ID\s*[:\-]?\s*([0-9]+)/i.test(it.str)) {
+              const m = it.str.match(/Question ID\s*[:\-]?\s*([0-9]+)/i);
+              if (m) qId = m[1];
+              continue;
+            }
+            if (/Chosen Option\s*[:\-]?\s*([1-4])/i.test(it.str)) {
+              const m = it.str.match(/Chosen Option\s*[:\-]?\s*([1-4])/i);
+              if (m) chosenOpt = parseInt(m[1], 10) - 1;
+              continue;
+            }
+            if (/Status\s*:/i.test(it.str) || /Page-\s*[0-9]+/i.test(it.str)) continue;
+
+            if (!inOptions) {
+              qTextParts.push(it.str);
+            } else if (optItems.length > 0) {
+              optItems[optItems.length - 1].text += ' ' + it.str;
+            }
+          }
+
+          const cleanQText = qTextParts.join(' ').replace(/\s*Ans\s*$/i, '').trim();
+
+          const finalOptions = [];
+          for (let o = 1; o <= 4; o++) {
+            const found = optItems.find(item => item.optNum === o);
+            if (found) {
+              const cleanedText = found.text
+                .replace(/\s*(?:Question ID|Status|Chosen Option).*$/i, '')
+                .trim();
+              finalOptions.push(cleanedText || `Option ${o}`);
+            } else {
+              finalOptions.push(`Option ${o}`);
+            }
+          }
+
+          const qTicks = ticks.filter(t => t.y <= marker.y + 10 && t.y >= nextY);
+          let correctOptIdx = -1;
+          if (qTicks.length > 0 && optItems.length > 0) {
+            const tick = qTicks[0];
+            let closest = null;
+            let minDiff = 999;
+            for (const opt of optItems) {
+              const diff = Math.abs(opt.y - tick.y);
+              if (diff < minDiff) {
+                minDiff = diff;
+                closest = opt;
+              }
+            }
+            if (closest && minDiff <= 15) {
+              correctOptIdx = closest.optNum - 1;
+            }
+          }
+
+          if (correctOptIdx < 0 && chosenOpt !== null) {
+            correctOptIdx = chosenOpt;
+          }
+          if (correctOptIdx < 0 || correctOptIdx > 3) {
+            correctOptIdx = 0;
+          }
+
+          allParsedQuestions.push({
+            id: `q_${crypto.randomUUID()}`,
+            questionNumber: globalQNum,
+            subject: options.subject || curSectionSubject,
+            rawSection: `Section ${sectionIndex}`,
+            text: cleanQText || `Question ${globalQNum}`,
+            options: finalOptions,
+            correctOptionIndex: correctOptIdx,
+            correctOptionText: finalOptions[correctOptIdx],
+            questionId: qId,
+            marks: Number(options.correctMarks) || 1,
+            negativeMarks: options.negativeMarks !== undefined ? Number(options.negativeMarks) : 0.25
           });
-          continue;
-        }
-        if (/Question ID\s*[:\-]?\s*([0-9]+)/i.test(it.str)) {
-          const m = it.str.match(/Question ID\s*[:\-]?\s*([0-9]+)/i);
-          if (m) qId = m[1];
-          continue;
-        }
-        if (/Chosen Option\s*[:\-]?\s*([1-4])/i.test(it.str)) {
-          const m = it.str.match(/Chosen Option\s*[:\-]?\s*([1-4])/i);
-          if (m) chosenOpt = parseInt(m[1], 10) - 1;
-          continue;
-        }
-        if (/Status\s*:/i.test(it.str) || /Page-\s*[0-9]+/i.test(it.str)) continue;
 
-        if (!inOptions) {
-          qTextParts.push(it.str);
-        } else if (optItems.length > 0) {
-          optItems[optItems.length - 1].text += ' ' + it.str;
+          globalQNum++;
+        }
+      } catch (pageErr) {
+        console.warn(`[pdfParser] Warning on page ${pageNum}:`, redactSensitiveText(pageErr.message));
+      } finally {
+        // CRITICAL FOR MEMORY MANAGEMENT: Clear page caches immediately
+        if (page && typeof page.cleanup === 'function') {
+          page.cleanup();
         }
       }
-
-      const cleanQText = qTextParts.join(' ').replace(/\s*Ans\s*$/i, '').trim();
-
-      const finalOptions = [];
-      for (let o = 1; o <= 4; o++) {
-        const found = optItems.find(item => item.optNum === o);
-        if (found) {
-          const cleanedText = found.text
-            .replace(/\s*(?:Question ID|Status|Chosen Option).*$/i, '')
-            .trim();
-          finalOptions.push(cleanedText || `Option ${o}`);
-        } else {
-          finalOptions.push(`Option ${o}`);
-        }
-      }
-
-      const qTicks = ticks.filter(t => t.y <= marker.y + 10 && t.y >= nextY);
-      let correctOptIdx = -1;
-      if (qTicks.length > 0 && optItems.length > 0) {
-        const tick = qTicks[0];
-        let closest = null;
-        let minDiff = 999;
-        for (const opt of optItems) {
-          const diff = Math.abs(opt.y - tick.y);
-          if (diff < minDiff) {
-            minDiff = diff;
-            closest = opt;
-          }
-        }
-        if (closest && minDiff <= 15) {
-          correctOptIdx = closest.optNum - 1;
-        }
-      }
-
-      if (correctOptIdx < 0 && chosenOpt !== null) {
-        correctOptIdx = chosenOpt;
-      }
-      if (correctOptIdx < 0 || correctOptIdx > 3) {
-        correctOptIdx = 0;
-      }
-
-      allParsedQuestions.push({
-        id: `q_${globalQNum}`,
-        questionNumber: globalQNum,
-        subject: curSectionSubject,
-        rawSection: `Section ${sectionIndex}`,
-        text: cleanQText || `Question ${globalQNum}`,
-        options: finalOptions,
-        correctOptionIndex: correctOptIdx,
-        correctOptionText: finalOptions[correctOptIdx],
-        questionId: qId,
-        marks: 1,
-        negativeMarks: 0.25
-      });
-
-      globalQNum++;
     }
-  } catch (pageErr) {
-    console.warn(`[pdfParser] Warning on page ${pageNum}:`, pageErr.message);
   }
-}
+
+  // Always destroy parser instance to free worker & V8 heap
+  try {
+    await p.destroy();
+  } catch {}
+
+  // Fallback: If page-by-page operator search found 0 questions (e.g. non-TCS iON PDF, single subject drill, or > 35 pages)
+  let questionsToUse = allParsedQuestions;
+  if (questionsToUse.length === 0 && fullText) {
+    questionsToUse = extractGenericQuestionsFromText(fullText, options);
+  }
 
   // 3. Subsections mapping
   const subjectGroups = {};
-  for (const q of allParsedQuestions) {
-    if (!subjectGroups[q.subject]) subjectGroups[q.subject] = [];
-    subjectGroups[q.subject].push(q);
+  for (const q of questionsToUse) {
+    const sName = options.subject || q.subject || 'General Awareness';
+    q.subject = sName;
+    if (!subjectGroups[sName]) subjectGroups[sName] = [];
+    subjectGroups[sName].push(q);
   }
 
   const finalSectionsList = [];
@@ -588,7 +942,7 @@ export async function parseMockPdf(pdfBuffer, originalFilename = '') {
   let finalQNum = 1;
 
   for (const [subjectName, qList] of Object.entries(subjectGroups)) {
-    if (qList.length > 20) {
+    if (qList.length > 20 && !options.subject) {
       const sec1Name = `${subjectName} (Section 1)`;
       const sec2Name = `${subjectName} (Section 2)`;
       finalSectionsList.push(sec1Name, sec2Name);
@@ -638,89 +992,94 @@ export async function parseMockPdf(pdfBuffer, originalFilename = '') {
 }
 
 /**
- * Builds Full Mock + 5 Sectional Mocks ready for MongoDB insertion
+ * Builds Full Mock + Sectional Mocks ready for MongoDB insertion
+ * Supports both:
+ * 1. Full Multi-Section CBT Paper (120 min combined)
+ * 2. Single Subject Sectional Drill Mode (auto-splits N questions into K non-overlapping tests of specified size & timer)
+ * STRICTLY assigns mocks ONLY to the selected category!
  */
 export function buildMockModels(parsedData, customOverrides = {}) {
-  const examName = customOverrides.examName || parsedData.examName;
+  const paperType = customOverrides.paperType || 'FULL';
   const examDate = customOverrides.examDate || parsedData.examDate;
   const shift = customOverrides.shift || parsedData.shift;
   const shiftTiming = customOverrides.shiftTiming || parsedData.shiftTiming;
 
-  // Dynamically resolve category:
-  // If exam name contains Assistant Section Officer, assign to ASO category.
-  // Otherwise, use the dynamically parsed exam name (e.g. DSSSB DASS Grade II, DSSSB Patwari, etc.)
-  // If the category doesn't already exist, it becomes its own category card dynamically!
-  let autoCategory = examName;
-  if (/assistant section officer/i.test(examName)) {
-    autoCategory = 'Assistant Section Officer (ASO)';
-  } else if (/dass grade/i.test(examName) || /junior assistant/i.test(examName)) {
-    autoCategory = 'DASS Grade II / IV (LDC / Jr. Assistant)';
-  } else if (/tgt/i.test(examName)) {
-    autoCategory = examName.includes('TGT') ? examName : `TGT ${examName}`;
-  } else if (/pgt/i.test(examName)) {
-    autoCategory = examName.includes('PGT') ? examName : `PGT ${examName}`;
-  } else if (/prt|primary/i.test(examName)) {
-    autoCategory = 'PRT / Primary Teacher';
-  } else if (/warder|matron/i.test(examName)) {
-    autoCategory = 'Warder / Matron (Prisons)';
-  } else if (/patwari/i.test(examName)) {
-    autoCategory = 'Patwari / Head Clerk';
-  } else if (/mts|multi tasking/i.test(examName)) {
-    autoCategory = 'Multi Tasking Staff (MTS)';
+  // Strict Category Isolation: If customOverrides.category is provided, use it without alteration!
+  let category = customOverrides.category;
+  if (!category || !category.trim()) {
+    const rawName = parsedData.examName || '';
+    if (/assistant section officer/i.test(rawName)) {
+      category = 'Assistant Section Officer (ASO)';
+    } else if (/dass grade/i.test(rawName) || /junior assistant/i.test(rawName)) {
+      category = 'DASS Grade II / IV (LDC / Jr. Assistant)';
+    } else if (/tgt/i.test(rawName)) {
+      category = rawName.includes('TGT') ? rawName : `TGT ${rawName}`;
+    } else if (/pgt/i.test(rawName)) {
+      category = rawName.includes('PGT') ? rawName : `PGT ${rawName}`;
+    } else if (/prt|primary/i.test(rawName)) {
+      category = 'PRT / Primary Teacher';
+    } else if (/warder|matron/i.test(rawName)) {
+      category = 'Warder / Matron (Prisons)';
+    } else if (/patwari/i.test(rawName)) {
+      category = 'Patwari / Head Clerk';
+    } else if (/mts|multi tasking/i.test(rawName)) {
+      category = 'Multi Tasking Staff (MTS)';
+    } else {
+      category = rawName || 'General Mock Series';
+    }
   }
 
-  const category = customOverrides.category || autoCategory;
+  const exam = customOverrides.exam || deriveExamGroup(category);
+  const examName = customOverrides.examName || `${category}`;
 
   const yearMatch = examDate.match(/[0-9]{4}/);
   const examYear = yearMatch ? parseInt(yearMatch[0], 10) : new Date().getFullYear();
 
   const slug = (str) =>
-    str
+    (str || '')
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-|-$/g, '');
 
   const dateSlug = examDate.replace(/[\/\-]/g, '');
-  const baseId = `mock-${slug(examName)}-${dateSlug}-${slug(shift)}`;
-
-  // Deduplication & Anti-Redundancy Keys
   const fileHash = customOverrides.fileHash || parsedData.fileHash || null;
   const sourceUrl = customOverrides.sourceUrl || parsedData.sourceUrl || null;
   const slotKey = createSlotKey(category, examDate, shift);
-  const questionSignatures = extractQuestionSignatures(parsedData.questions);
 
-  // 1. FULL MOCK TEST CONFIGURATION
-  // Combined 120 Minutes, No Section Switch Allowed
-  const fullMock = {
-    id: `${baseId}-full`,
-    title: `${examName} CBT Full Mock Paper - ${shift} (${examDate})`,
-    category,
-    exam: 'DSSSB',
-    examYear,
-    examDate,
-    shift,
-    shiftTiming,
-    slotKey,
-    fileHash,
-    sourceUrl,
-    questionSignatures,
-    mockType: 'FULL',
-    durationMinutes: 120, // Combined 120 minutes total (no sectional timer)
-    totalQuestions: parsedData.questions.length,
-    totalMarks: parsedData.questions.length,
-    markingScheme: { correct: 1, incorrect: -0.25 },
-    sections: parsedData.sections,
-    rules: {
-      noSectionSwitch: true, // Strict section sequencing: no jumping between sections
-      sectionalTimer: false, // Combined 120 min timer
-      timerMinutes: 120
-    },
-    isSolved: true,
-    isLive: true,
-    questions: parsedData.questions.map(q => {
-      const isHindiText = /[\u0900-\u097F]/.test(q.text);
-      return {
+  const correctMarks = Number(customOverrides.correctMarks) || 1;
+  const negativeMarks = customOverrides.negativeMarks !== undefined ? Number(customOverrides.negativeMarks) : -0.25;
+  const markingScheme = { correct: correctMarks, incorrect: negativeMarks };
+
+  // =========================================================================
+  // SCENARIO 1: SINGLE SUBJECT SECTIONAL DRILL MODE
+  // Admin uploaded single subject questions (e.g. 50 Maths Qs) and wants sectional mocks
+  // =========================================================================
+  if (paperType === 'SECTIONAL') {
+    const targetSubject = customOverrides.subject || parsedData.subjectGroups?.[0] || 'Mathematics';
+    const questionsPerTest = parseInt(customOverrides.questionsPerTest, 10) || 20;
+    const durationMinutes = parseInt(customOverrides.durationMinutes, 10) || 20;
+
+    const allQuestions = parsedData.questions || [];
+    const sectionalMocks = [];
+
+    // Slice questions into chunks of questionsPerTest
+    const totalBatches = Math.max(1, Math.ceil(allQuestions.length / questionsPerTest));
+
+    for (let batchIdx = 0; batchIdx < totalBatches; batchIdx++) {
+      const slice = allQuestions.slice(batchIdx * questionsPerTest, (batchIdx + 1) * questionsPerTest);
+      if (slice.length === 0) continue;
+
+      const testNum = batchIdx + 1;
+      const secMockId = `mock_${crypto.randomUUID()}`;
+
+      const secQuestions = slice.map((q, idx) => ({
         ...q,
+        localQuestionNumber: idx + 1,
+        questionNumber: idx + 1,
+        subject: targetSubject,
+        section: targetSubject,
+        marks: correctMarks,
+        negativeMarks: Math.abs(negativeMarks),
         en: {
           text: q.text,
           passage: q.passage || null,
@@ -731,12 +1090,101 @@ export function buildMockModels(parsedData, customOverrides = {}) {
           passage: q.passage || null,
           options: q.options
         }
+      }));
+
+      const secMock = {
+        id: secMockId,
+        title: `${category} - ${targetSubject} Sectional Test #${testNum} (${secQuestions.length} Qs)`,
+        category, // STRICT ISOLATION: Belong strictly to the chosen category
+        exam,
+        examYear,
+        examDate,
+        shift,
+        shiftTiming: `${durationMinutes} Min Practice Drill`,
+        slotKey: `${slotKey}__${slug(targetSubject)}__test${testNum}`,
+        fileHash,
+        sourceUrl,
+        questionSignatures: extractQuestionSignatures(secQuestions),
+        mockType: 'SECTIONAL',
+        durationMinutes,
+        totalQuestions: secQuestions.length,
+        totalMarks: secQuestions.length * correctMarks,
+        markingScheme,
+        sections: [targetSubject],
+        rules: {
+          noSectionSwitch: true,
+          sectionalTimer: false,
+          timerMinutes: durationMinutes
+        },
+        isSolved: true,
+        status: 'PENDING_REVIEW',
+        isPublished: false,
+        isLive: false,
+        questions: secQuestions
       };
-    })
+
+      sectionalMocks.push(secMock);
+    }
+
+    return {
+      fullMock: null,
+      sectionalMocks
+    };
+  }
+
+  // =========================================================================
+  // SCENARIO 2: FULL MULTI-SECTION EXAM PAPER
+  // Generates 1 Combined Full Mock + Sectional Mocks for its subsections
+  // =========================================================================
+  const baseId = `mock-${slug(category)}-${dateSlug}-${slug(shift)}`;
+  const questionSignatures = extractQuestionSignatures(parsedData.questions);
+  const fullDuration = parseInt(customOverrides.durationMinutes, 10) || 120;
+
+  const fullMock = {
+    id: `mock_${crypto.randomUUID()}`,
+    title: `${examName} CBT Full Mock Paper - ${shift} (${examDate})`,
+    category, // STRICT ISOLATION
+    exam,
+    examYear,
+    examDate,
+    shift,
+    shiftTiming,
+    slotKey,
+    fileHash,
+    sourceUrl,
+    questionSignatures,
+    mockType: 'FULL',
+    durationMinutes: fullDuration,
+    totalQuestions: parsedData.questions.length,
+    totalMarks: parsedData.questions.length * correctMarks,
+    markingScheme,
+    sections: parsedData.sections,
+    rules: {
+      noSectionSwitch: true,
+      sectionalTimer: false,
+      timerMinutes: fullDuration
+    },
+    isSolved: true,
+    status: 'PENDING_REVIEW',
+    isPublished: false,
+    isLive: false,
+    questions: parsedData.questions.map(q => ({
+      ...q,
+      marks: correctMarks,
+      negativeMarks: Math.abs(negativeMarks),
+      en: {
+        text: q.text,
+        passage: q.passage || null,
+        options: q.options
+      },
+      hi: {
+        text: q.text,
+        passage: q.passage || null,
+        options: q.options
+      }
+    }))
   };
 
-  // 2. 5 SECTIONAL MOCKS CONFIGURATION
-  // 40 questions divided in two 20-20 sections, combined 24 Minutes Timer
   const sectionalMocks = [];
   const subjectMap = {};
 
@@ -747,11 +1195,13 @@ export function buildMockModels(parsedData, customOverrides = {}) {
 
   for (const [subjectName, sQuestions] of Object.entries(subjectMap)) {
     const sSections = Array.from(new Set(sQuestions.map(q => q.section)));
+    const secDuration = Math.round((fullDuration / (Object.keys(subjectMap).length || 5)));
+
     const secMock = {
-      id: `${baseId}-${slug(subjectName)}-sec`,
-      title: `${examName} - ${subjectName} Sectional Test (${shift} ${examDate})`,
-      category,
-      exam: 'DSSSB',
+      id: `mock_${crypto.randomUUID()}`,
+      title: `${category} - ${subjectName} Sectional Test (${shift} ${examDate})`,
+      category, // STRICT ISOLATION
+      exam,
       examYear,
       examDate,
       shift,
@@ -761,22 +1211,26 @@ export function buildMockModels(parsedData, customOverrides = {}) {
       sourceUrl,
       questionSignatures: extractQuestionSignatures(sQuestions),
       mockType: 'SECTIONAL',
-      durationMinutes: 24, // 24 Minutes total timer for 40 questions
+      durationMinutes: secDuration || 24,
       totalQuestions: sQuestions.length,
-      totalMarks: sQuestions.length,
-      markingScheme: { correct: 1, incorrect: -0.25 },
+      totalMarks: sQuestions.length * correctMarks,
+      markingScheme,
       sections: sSections,
       parentMockId: fullMock.id,
       rules: {
-        noSectionSwitch: true, // Strict section sequencing within the 2 subsections
+        noSectionSwitch: true,
         sectionalTimer: false,
-        timerMinutes: 24
+        timerMinutes: secDuration || 24
       },
       isSolved: true,
-      isLive: true,
+      status: 'PENDING_REVIEW',
+      isPublished: false,
+      isLive: false,
       questions: sQuestions.map((q, idx) => ({
         ...q,
         localQuestionNumber: idx + 1,
+        marks: correctMarks,
+        negativeMarks: Math.abs(negativeMarks),
         en: {
           text: q.text,
           passage: q.passage || null,
@@ -798,14 +1252,63 @@ export function buildMockModels(parsedData, customOverrides = {}) {
   };
 }
 
+/**
+ * Builds Full Mocks and Sectional Mocks across all detected shifts in a compilation
+ */
+export function buildMockModelsForMultiShift(parsedMultiShiftData, customOverrides = {}) {
+  const allFullMocks = [];
+  const allSectionalMocks = [];
+  const shifts = parsedMultiShiftData.shifts || [];
+
+  for (const shiftData of shifts) {
+    const shiftOverrides = {
+      ...customOverrides,
+      category: customOverrides.category || shiftData.category,
+      exam: customOverrides.exam || shiftData.exam,
+      examName: shiftData.examName,
+      examDate: shiftData.examDate,
+      examYear: shiftData.examYear,
+      shift: shiftData.shift,
+      shiftTiming: shiftData.shiftTiming,
+      durationMinutes: shiftData.exam === 'SSC' ? 60 : (shiftData.exam === 'BANKING' ? 60 : 120),
+      correctMarks: shiftData.exam === 'SSC' ? 2 : 1,
+      negativeMarks: shiftData.exam === 'SSC' ? -0.50 : -0.25,
+      isPYQ: true
+    };
+
+    const { fullMock, sectionalMocks } = buildMockModels(shiftData, shiftOverrides);
+    if (fullMock) {
+      fullMock.isPYQ = true;
+      allFullMocks.push(fullMock);
+    }
+    if (sectionalMocks && sectionalMocks.length > 0) {
+      sectionalMocks.forEach(sm => {
+        sm.isPYQ = true;
+        allSectionalMocks.push(sm);
+      });
+    }
+  }
+
+  return {
+    allFullMocks,
+    allSectionalMocks,
+    totalMocksCount: allFullMocks.length + allSectionalMocks.length
+  };
+}
+
 export default {
   parseMockPdf,
   parseDigiAlmHtml,
   parseDigiAlmUrl,
   parsePaperFromUrl,
+  extractGenericQuestionsFromText,
+  parseMultiShiftCompilationText,
+  parseQuestionsFromShiftText,
   buildMockModels,
+  buildMockModelsForMultiShift,
   identifySubject,
   cleanHtmlText,
   normalizeExamName,
+  deriveExamGroup,
   inferShift
 };

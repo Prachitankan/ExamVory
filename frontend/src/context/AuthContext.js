@@ -3,6 +3,30 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { fetchApi } from '../utils/api';
 
+function sanitizeStoredUser(u) {
+  if (!u) return null;
+  return {
+    id: u.id,
+    name: u.name,
+    role: u.role,
+    avatar: u.avatar,
+    targetExam: u.targetExam
+  };
+}
+
+function scrubLegacyAuthStorage() {
+  if (typeof window === 'undefined') return;
+  try {
+    Object.keys(localStorage).forEach((k) => {
+      if (!k.startsWith('studynation_') && (k.endsWith('_token') || k.endsWith('_user'))) {
+        localStorage.removeItem(k);
+      }
+    });
+  } catch {
+    // Ignore storage access errors in restricted browsing modes
+  }
+}
+
 const AuthContext = createContext({
   user: null,
   token: null,
@@ -26,17 +50,34 @@ export function AuthProvider({ children }) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    scrubLegacyAuthStorage();
+
     // Restore user session from localStorage
-    const savedToken = typeof window !== 'undefined' ? localStorage.getItem('mockmaster_token') : null;
-    const savedUser = typeof window !== 'undefined' ? localStorage.getItem('mockmaster_user') : null;
+    const savedToken = typeof window !== 'undefined' ? localStorage.getItem('studynation_token') : null;
+    const savedUser = typeof window !== 'undefined' ? localStorage.getItem('studynation_user') : null;
 
     if (savedToken && savedUser) {
       try {
         setToken(savedToken);
         setUser(JSON.parse(savedUser));
+        fetchApi('/auth/me')
+          .then((res) => {
+            if (res?.user) {
+              setUser(res.user);
+              localStorage.setItem('studynation_user', JSON.stringify(sanitizeStoredUser(res.user)));
+            }
+          })
+          .catch((err) => {
+            if (err?.status === 401) {
+              setUser(null);
+              setToken(null);
+              localStorage.removeItem('studynation_token');
+              localStorage.removeItem('studynation_user');
+            }
+          });
       } catch (e) {
-        localStorage.removeItem('mockmaster_token');
-        localStorage.removeItem('mockmaster_user');
+        localStorage.removeItem('studynation_token');
+        localStorage.removeItem('studynation_user');
       }
     }
     setLoading(false);
@@ -49,10 +90,11 @@ export function AuthProvider({ children }) {
     });
 
     if (data && data.token && data.user) {
+      const safeUser = sanitizeStoredUser(data.user);
       setUser(data.user);
       setToken(data.token);
-      localStorage.setItem('mockmaster_token', data.token);
-      localStorage.setItem('mockmaster_user', JSON.stringify(data.user));
+      localStorage.setItem('studynation_token', data.token);
+      localStorage.setItem('studynation_user', JSON.stringify(safeUser));
     }
     setIsAuthModalOpen(false);
     return data.user;
@@ -73,10 +115,11 @@ export function AuthProvider({ children }) {
     });
 
     if (data && data.token && data.user) {
+      const safeUser = sanitizeStoredUser(data.user);
       setUser(data.user);
       setToken(data.token);
-      localStorage.setItem('mockmaster_token', data.token);
-      localStorage.setItem('mockmaster_user', JSON.stringify(data.user));
+      localStorage.setItem('studynation_token', data.token);
+      localStorage.setItem('studynation_user', JSON.stringify(safeUser));
     }
     return data;
   };
@@ -92,8 +135,9 @@ export function AuthProvider({ children }) {
     setUser(null);
     setToken(null);
     if (typeof window !== 'undefined') {
-      localStorage.removeItem('mockmaster_token');
-      localStorage.removeItem('mockmaster_user');
+      localStorage.removeItem('studynation_token');
+      localStorage.removeItem('studynation_user');
+      scrubLegacyAuthStorage();
     }
   };
 

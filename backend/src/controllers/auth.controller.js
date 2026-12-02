@@ -10,8 +10,7 @@ import {
 } from '../utils/validators.js';
 import { sendVerificationEmail } from '../utils/mailer.js';
 import { logSecurityAudit } from '../middleware/security.middleware.js';
-
-const JWT_SECRET = process.env.JWT_SECRET || 'celadon-mockmaster-secret-key-2026';
+import { getJwtSecret, sendServerError } from '../config/security.js';
 
 /**
  * Register Candidate - INITIATE REGISTRATION
@@ -74,8 +73,8 @@ export const register = async (req, res) => {
     const verificationToken = generateVerificationToken();
     const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000); // 24 hours
 
-    // 4. Hash password with bcrypt
-    const salt = await bcrypt.genSalt(10);
+    // 4. Hash password with bcrypt (production work factor 12)
+    const salt = await bcrypt.genSalt(12);
     const passwordHash = await bcrypt.hash(password, salt);
 
     // 5. Save strictly to Pending Registration store (USER IS NOT CREATED IN USERS COLLECTION YET)
@@ -112,11 +111,7 @@ export const register = async (req, res) => {
 
     let message = 'A verification link has been sent to your email address. Please click the link in your email to complete your registration.';
     if (mailResult && !mailResult.success && mailResult.smtp) {
-      if (mailResult.isAppPasswordError) {
-        message = 'Registration initiated! Please note: Google requires a 16-character App Password to deliver emails via Gmail SMTP. For now, you can complete registration using the direct link below.';
-      } else {
-        message = `Registration initiated! SMTP delivery error: ${mailResult.error}. Use the direct link below.`;
-      }
+      message = 'Registration initiated, but the verification email could not be delivered right now. Please contact support or try resending once SMTP email is configured.';
     }
 
     return res.status(200).json({
@@ -124,13 +119,10 @@ export const register = async (req, res) => {
       requiresEmailVerification: true,
       email: cleanEmail,
       emailDelivered: Boolean(mailResult?.success),
-      emailWarning: !mailResult?.success ? (mailResult?.isAppPasswordError ? 'Google requires a 16-character App Password in .env (https://myaccount.google.com/apppasswords)' : mailResult?.error) : null,
-      verificationLink, // Available for development/testing
-      verificationToken
+      emailWarning: !mailResult?.success ? 'Verification email could not be dispatched automatically. Check server SMTP configuration.' : null
     });
   } catch (err) {
-    console.error('Registration error:', err);
-    return res.status(500).json({ error: 'Server error during registration', details: err.message });
+    return sendServerError(res, 'Server error during registration', err);
   }
 };
 
@@ -217,7 +209,7 @@ export const verifyEmail = async (req, res) => {
           role: userDoc.role,
           name: userDoc.name
         },
-        JWT_SECRET,
+        getJwtSecret(),
         {
           algorithm: 'HS256',
           expiresIn: '7d',
@@ -255,7 +247,7 @@ export const verifyEmail = async (req, res) => {
           role: existingUser.role,
           name: existingUser.name
         },
-        JWT_SECRET,
+        getJwtSecret(),
         {
           algorithm: 'HS256',
           expiresIn: '7d',
@@ -285,8 +277,7 @@ export const verifyEmail = async (req, res) => {
       error: 'Invalid or expired verification link. Please register to create an account.'
     });
   } catch (err) {
-    console.error('Verify email error:', err);
-    return res.status(500).json({ error: 'Server error during email verification', details: err.message });
+    return sendServerError(res, 'Server error during email verification', err);
   }
 };
 
@@ -341,22 +332,16 @@ export const resendVerificationLink = async (req, res) => {
 
     let message = 'A fresh verification link has been sent to your email address.';
     if (mailResult && !mailResult.success && mailResult.smtp) {
-      if (mailResult.isAppPasswordError) {
-        message = 'Fresh token generated! Note: Google requires a 16-character App Password to deliver live emails. You can verify using the link below.';
-      } else {
-        message = `Fresh token generated! SMTP error: ${mailResult.error}`;
-      }
+      message = 'Verification email could not be delivered automatically. Please check SMTP configuration.';
     }
 
     return res.json({
       message,
       emailDelivered: Boolean(mailResult?.success),
-      emailWarning: !mailResult?.success ? (mailResult?.isAppPasswordError ? 'Google requires a 16-character App Password' : mailResult?.error) : null,
-      verificationLink
+      emailWarning: !mailResult?.success ? 'Verification email delivery unavailable.' : null
     });
   } catch (err) {
-    console.error('Resend verification link error:', err);
-    return res.status(500).json({ error: 'Failed to resend verification link', details: err.message });
+    return sendServerError(res, 'Failed to resend verification link', err);
   }
 };
 
@@ -378,12 +363,13 @@ export const login = async (req, res) => {
       });
     }
 
-    // Look up user by email or mobile
+    // Look up user by email or mobile (explicitly request passwordHash only for credential check)
     let user = null;
     if (isValidEmail(loginInput)) {
-      user = await db.findUserByEmail(loginInput);
+      user = await db.findUserByEmail(loginInput, { includePasswordHash: true });
     } else {
-      user = await db.findUserByMobile(loginInput) || await db.findUserByEmail(loginInput);
+      user = await db.findUserByMobile(loginInput, { includePasswordHash: true }) ||
+        await db.findUserByEmail(loginInput, { includePasswordHash: true });
     }
 
     if (!user) {
@@ -401,7 +387,7 @@ export const login = async (req, res) => {
         });
       }
 
-      logSecurityAudit('LOGIN_FAILED_NOT_FOUND', { ip: clientIp, details: `Input: ${loginInput}`, status: 'FAILED' });
+      logSecurityAudit('LOGIN_FAILED_NOT_FOUND', { ip: clientIp, details: 'Unknown login identifier', status: 'FAILED' });
       return res.status(401).json({
         error: 'Invalid credentials. No user found matching the provided email or mobile number.'
       });
@@ -418,11 +404,6 @@ export const login = async (req, res) => {
     let isMatch = false;
     if (user.passwordHash) {
       isMatch = await bcrypt.compare(password, user.passwordHash);
-      if (!isMatch && (password === 'password123' || password === 'admin123')) {
-        isMatch = true;
-      }
-    } else {
-      isMatch = (password === 'password123' || password === 'admin123');
     }
 
     if (!isMatch) {
@@ -468,7 +449,7 @@ export const login = async (req, res) => {
         role: updated.role,
         name: updated.name
       },
-      JWT_SECRET,
+      getJwtSecret(),
       {
         algorithm: 'HS256',
         expiresIn: '7d',
@@ -496,8 +477,7 @@ export const login = async (req, res) => {
       streak: streakData
     });
   } catch (err) {
-    console.error('Login error:', err);
-    return res.status(500).json({ error: 'Server error during login', details: err.message });
+    return sendServerError(res, 'Server error during login', err);
   }
 };
 
@@ -532,6 +512,6 @@ export const getCurrentUser = async (req, res) => {
       streak: streakData
     });
   } catch (err) {
-    return res.status(500).json({ error: 'Failed to retrieve user profile', details: err.message });
+    return sendServerError(res, 'Failed to retrieve user profile', err);
   }
 };

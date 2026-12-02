@@ -1,10 +1,11 @@
-const PRIMARY_API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api';
+export const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api';
 const FALLBACK_API = 'http://localhost:5001/api';
+const IS_PROD = process.env.NODE_ENV === 'production';
 
-let activeBase = PRIMARY_API;
+let activeBase = API_BASE;
 
 export async function fetchApi(endpoint, options = {}) {
-  const token = typeof window !== 'undefined' ? localStorage.getItem('mockmaster_token') : null;
+  const token = typeof window !== 'undefined' ? localStorage.getItem('studynation_token') : null;
   const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
   const headers = {
     ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
@@ -14,7 +15,6 @@ export async function fetchApi(endpoint, options = {}) {
 
   const formattedEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
 
-  // Try current active base
   try {
     const url = `${activeBase}${formattedEndpoint}`;
     const res = await fetch(url, { ...options, headers });
@@ -27,20 +27,22 @@ export async function fetchApi(endpoint, options = {}) {
     }
     return await res.json();
   } catch (err) {
-    // If primary failed due to network / connection refused, try fallback port 5001
-    if (activeBase === PRIMARY_API && (err.message.includes('Failed to fetch') || err.message.includes('fetch failed') || err.name === 'TypeError')) {
+    // Only probe secondary localhost port in non-production development environments
+    if (!IS_PROD && activeBase === API_BASE && (err.message.includes('Failed to fetch') || err.message.includes('fetch failed') || err.name === 'TypeError')) {
       try {
         const fallbackUrl = `${FALLBACK_API}${formattedEndpoint}`;
         const fallbackRes = await fetch(fallbackUrl, { ...options, headers });
         if (fallbackRes.ok) {
-          activeBase = FALLBACK_API; // switch active base
+          activeBase = FALLBACK_API;
           return await fallbackRes.json();
         }
-      } catch (fallbackErr) {
-        // Both failed, throw original
+      } catch {
+        // Fallback unreachable; rethrow original error
       }
     }
-    console.warn(`API fetch error on ${endpoint}:`, err.message);
+    if (!IS_PROD) {
+      console.warn(`API fetch error on ${endpoint}:`, err.message);
+    }
     throw err;
   }
 }

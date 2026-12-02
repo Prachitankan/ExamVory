@@ -1,4 +1,5 @@
 import { db } from '../models/db.js';
+import { sendServerError } from '../config/security.js';
 
 /**
  * Get Comprehensive User Candidate Dashboard Data:
@@ -81,8 +82,7 @@ export const getUserDashboard = async (req, res) => {
       recentAttempts: attempts.slice(0, 5)
     });
   } catch (err) {
-    console.error('Error fetching dashboard:', err);
-    return res.status(500).json({ error: 'Failed to load user dashboard', details: err.message });
+    return sendServerError(res, 'Failed to load user dashboard', err);
   }
 };
 
@@ -98,7 +98,7 @@ export const getUserAttempts = async (req, res) => {
       attempts
     });
   } catch (err) {
-    return res.status(500).json({ error: 'Failed to retrieve attempts', details: err.message });
+    return sendServerError(res, 'Failed to retrieve attempts', err);
   }
 };
 
@@ -120,7 +120,7 @@ export const getAttemptResult = async (req, res) => {
       return res.status(403).json({ error: 'Unauthorized to view this attempt result.' });
     }
 
-    const mock = db.getMockById(attempt.mockId);
+    const mock = await db.getMockById(attempt.mockId);
 
     return res.json({
       attempt,
@@ -137,7 +137,7 @@ export const getAttemptResult = async (req, res) => {
         : null
     });
   } catch (err) {
-    return res.status(500).json({ error: 'Failed to load attempt result', details: err.message });
+    return sendServerError(res, 'Failed to load attempt result', err);
   }
 };
 
@@ -168,6 +168,6 @@ export const updateUserProfile = async (req, res) => {
       }
     });
   } catch (err) {
-    return res.status(500).json({ error: 'Failed to update profile', details: err.message });
+    return sendServerError(res, 'Failed to update profile', err);
   }
 };

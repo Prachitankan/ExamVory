@@ -1,4 +1,5 @@
 import { parseMockPdf, identifySubject, cleanHtmlText, DSSSB_SUBJECT_ALIASES } from './pdfParser.js';
+import { redactSensitiveText } from '../config/security.js';
 import crypto from 'crypto';
 
 /**
@@ -123,6 +124,7 @@ Questions to classify:
 ${questionsTextSlice}
 Return ONLY valid JSON with no markdown fences.`;
 
+    // Third-party Gemini call sends ONLY anonymized exam question text slice (no user PII, tokens, or DB records)
     const res = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`,
       {
@@ -145,7 +147,7 @@ Return ONLY valid JSON with no markdown fences.`;
       return JSON.parse(candidateText);
     }
   } catch (err) {
-    console.warn('[AI Question Extractor] Gemini enhancement skipped:', err.message);
+    console.warn('[AI Question Extractor] Gemini enhancement skipped:', redactSensitiveText(err.message));
   }
   return null;
 }
@@ -205,7 +207,7 @@ export async function processQuestionsForBank(parsedResult, meta = {}) {
       .digest('hex')
       .slice(0, 16);
 
-    const questionId = `qb_${contentHash}_${i + 1}`;
+    const questionId = `qb_${crypto.randomUUID()}`;
 
     processedQuestions.push({
       id: questionId,

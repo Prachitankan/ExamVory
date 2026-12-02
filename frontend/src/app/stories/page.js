@@ -44,14 +44,21 @@ export default function StoriesPage() {
           </div>
           <h2>Aspirant Success Stories</h2>
           <p>
-            Learn the exact mock test routines, section time allocations, and error analysis habits of candidates who secured top ranks in DSSSB and Delhi state exams.
+            Learn the exact mock test routines, section time allocations, and error analysis habits of aspirants who secured top ranks in government competitive exams.
           </p>
         </div>
 
         {/* Stories List */}
         {loading ? (
           <div style={{ textAlign: 'center', padding: '60px 0', color: '#818cf8', fontWeight: 700 }}>
-            Loading inspiring topper journeys...
+            Loading aspirant journeys...
+          </div>
+        ) : stories.length === 0 ? (
+          <div className="clay-card" style={{ maxWidth: 680, margin: '0 auto', padding: '44px 28px', textAlign: 'center', background: '#ffffff', border: '1px solid var(--border-subtle)' }}>
+            <h3 style={{ margin: '0 0 8px', color: 'var(--text-main)' }}>No Success Stories Published Yet</h3>
+            <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: '0.92rem' }}>
+              Verified candidate selection stories and preparation blueprints will appear here once submitted and published.
+            </p>
           </div>
         ) : (
           <div style={{ display: 'grid', gap: 28, maxWidth: 940, margin: '0 auto' }}>

@@ -87,6 +87,24 @@ const QuestionSchema = new mongoose.Schema(
       type: [String],
       default: [],
       index: true
+    },
+    batchId: {
+      type: String,
+      default: null,
+      index: true
+    },
+    subCategories: {
+      type: [String],
+      default: []
+    },
+    isPYQ: {
+      type: Boolean,
+      default: false,
+      index: true
+    },
+    examYear: {
+      type: Number,
+      default: null
     }
   },
   {

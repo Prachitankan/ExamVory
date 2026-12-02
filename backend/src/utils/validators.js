@@ -1,7 +1,8 @@
 import crypto from 'crypto';
+import { maskEmail, redactSensitiveText } from '../config/security.js';
 
 /**
- * Validation and High-Entropy Cryptographic Helpers for FreeMockMaster
+ * Validation and High-Entropy Cryptographic Helpers for Study Nation
  * Formulated in compliance with CERT-In & CCA post-eMudhra PKI / Authentication guidelines:
  * - High-entropy CSPRNG key & token generation (replaces predictable pseudo-randomness)
  * - Strict regex input sanitization and verification
@@ -50,24 +51,21 @@ export const generateVerificationToken = () => {
  * Dispatch Email Authentication Link
  * Logs to server console and formats simulated email notification
  */
-export const dispatchEmailVerificationLink = async ({ name, email, verificationLink, token }) => {
-  const timestamp = new Date().toLocaleTimeString();
-
-  console.log(`\n==================================================`);
-  console.log(`📧 [EMAIL AUTHENTICATION LINK DISPATCH at ${timestamp}]`);
-  console.log(`👤 Candidate: ${name || 'Candidate'}`);
-  console.log(`📬 Sent To: ${email}`);
-  console.log(`🔗 Verification Link:`);
-  console.log(`   ${verificationLink}`);
-  console.log(`🔑 Token: ${token}`);
-  console.log(`⏳ Link Validity: 24 Hours`);
-  console.log(`🛡️  Security: Cryptographically signed high-entropy authentication link`);
-  console.log(`==================================================\n`);
+export const dispatchEmailVerificationLink = async ({ name, email, verificationLink }) => {
+  if (process.env.NODE_ENV !== 'production') {
+    const timestamp = new Date().toLocaleTimeString();
+    console.log(`\n==================================================`);
+    console.log(`📧 [EMAIL AUTHENTICATION LINK DISPATCH at ${timestamp}]`);
+    console.log(`👤 Candidate: ${name || 'Candidate'}`);
+    console.log(`📬 Sent To: ${maskEmail(email)}`);
+    console.log(`🔗 Verification Link: ${redactSensitiveText(verificationLink)}`);
+    console.log(`⏳ Link Validity: 24 Hours`);
+    console.log(`==================================================\n`);
+  }
 
   return {
     success: true,
     dispatchedAt: new Date().toISOString(),
-    emailDestination: email,
-    verificationLink
+    emailDestination: email
   };
 };

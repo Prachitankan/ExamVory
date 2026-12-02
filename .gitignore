@@ -1,5 +1,5 @@
 # ==============================================================================
-# FreeMockMaster - Root .gitignore
+# Study Nation - Root .gitignore
 # Prevents secrets, node_modules, build artifacts, and OS temp files from leaking to GitHub
 # ==============================================================================
 

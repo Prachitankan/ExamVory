@@ -19,6 +19,11 @@ export default function Navbar() {
   const pathname = usePathname();
   const { user, isAdmin, openAuthModal, logout } = useAuth();
 
+  // On test pages, header/navbar must NOT be visible
+  if (pathname?.startsWith('/test/')) {
+    return null;
+  }
+
   // Distinct nav links: Admin gets dedicated Mock Handle Page with student-only links removed.
   // Student panel configuration is preserved 100%.
   const navItems = isAdmin
@@ -36,17 +41,15 @@ export default function Navbar() {
       <div className="container">
         <nav className="navbar">
           {/* Brand */}
-          <Link href="/" className="brand">
+          <Link href="/" className="brand" style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
             <span
               className="brand-mark has-logo"
               style={{
-                width: 44,
-                height: 44,
+                width: 42,
+                height: 42,
                 borderRadius: '50%',
                 overflow: 'hidden',
-                background: '#e0e7ff',
-                border: '2px solid rgba(79, 70, 229, 0.35)',
-                boxShadow: '0 2px 10px rgba(79, 70, 229, 0.2)',
+                background: 'transparent',
                 display: 'inline-flex',
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -55,49 +58,38 @@ export default function Navbar() {
             >
               <img
                 src="/logo.png"
-                alt="FreeMockMaster Logo"
-                width={44}
-                height={44}
-                style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                alt="Study Nation Logo"
+                width={42}
+                height={42}
+                style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block' }}
               />
             </span>
             <span>
               <span
                 style={{
-                  fontSize: '1.25rem',
-                  fontWeight: 800,
-                  fontFamily: 'Outfit',
+                  fontSize: '1.4rem',
+                  fontWeight: 900,
+                  fontFamily: 'Outfit, Inter, sans-serif',
                   color: 'var(--text-main)',
                   letterSpacing: '-0.02em',
                   display: 'flex',
                   alignItems: 'center',
-                  gap: 4
+                  gap: 1
                 }}
               >
-                Free<span style={{ color: 'var(--primary)' }}>Mock</span>Master
-                <span
-                  style={{
-                    fontSize: '0.78rem',
-                    fontStyle: 'italic',
-                    color: '#d97706',
-                    fontWeight: 700,
-                    marginLeft: 2
-                  }}
-                >
-                  By Raj
-                </span>
+                Study<span style={{ color: 'var(--primary)' }}>Nation</span>
               </span>
               <small
                 style={{
                   display: 'block',
-                  fontSize: '0.68rem',
-                  fontWeight: 700,
+                  fontSize: '0.66rem',
+                  fontWeight: 800,
                   color: '#0284c7',
                   letterSpacing: '0.04em',
                   textTransform: 'uppercase'
                 }}
               >
-                • DSSSB All Free Mocks & Score Predictor
+                • ALL GOVT EXAM FREE MOCKS & SCORE PREDICTOR
               </small>
             </span>
           </Link>

@@ -21,12 +21,9 @@ const upload = multer({
 // 1. Health & Service Status
 // ==========================================
 router.get('/health', (req, res) => {
-  const isAtlas = mongoose.connection.host && mongoose.connection.host.includes('mongodb.net');
   res.json({
     status: 'ok',
-    service: 'FreeMockMaster API',
-    database: isAtlas ? `MongoDB Atlas Cluster (${mongoose.connection.name})` : `MongoDB (${mongoose.connection.name})`,
-    host: mongoose.connection.host,
+    service: 'Study Nation API',
     timestamp: new Date().toISOString()
   });
 });
@@ -57,15 +54,29 @@ router.get('/admin/users', authenticateUser, requireAdmin, adminController.getUs
 router.get('/admin/users/export/csv', authenticateUser, requireAdmin, adminController.exportUsersLoginCsv);
 router.get('/admin/users/:id', authenticateUser, requireAdmin, adminController.getUserById);
 router.patch('/admin/users/:id', authenticateUser, requireAdmin, adminController.updateUserByAdmin);
+router.get('/admin/mocks', authenticateUser, requireAdmin, adminController.getAdminMocks);
 router.post('/admin/mocks/upload-pdf', authenticateUser, requireAdmin, upload.single('pdf'), adminController.parseMockPdfFile);
+router.post('/admin/mocks/analyze-pdf', authenticateUser, requireAdmin, upload.single('pdf'), adminController.analyzeMockPdfAndQuestionBank);
+router.post('/admin/mocks/confirm-generation', authenticateUser, requireAdmin, adminController.confirmMockGeneration);
+router.post('/admin/mocks/discard-batch', authenticateUser, requireAdmin, adminController.discardMockBatch);
 router.post('/admin/mocks/parse-url', authenticateUser, requireAdmin, adminController.parseMockFromUrl);
 router.post('/admin/mocks/publish-from-pdf', authenticateUser, requireAdmin, adminController.publishMocksFromPdf);
+router.post('/admin/mocks/approve-bulk', authenticateUser, requireAdmin, adminController.approveBulkMocks);
 router.delete('/admin/mocks/clear-all', authenticateUser, requireAdmin, adminController.clearAllMocks);
+router.post('/admin/mocks/clear-all', authenticateUser, requireAdmin, adminController.clearAllMocks);
+router.get('/admin/mocks/:id/review', authenticateUser, requireAdmin, adminController.getMockForReview);
+router.patch('/admin/mocks/:id', authenticateUser, requireAdmin, adminController.updateMockMetadata);
+router.post('/admin/mocks/:id/approve', authenticateUser, requireAdmin, adminController.approveAndPublishMock);
+router.post('/admin/mocks/:id/unpublish', authenticateUser, requireAdmin, adminController.unpublishMock);
+router.patch('/admin/mocks/:id/questions/:questionId', authenticateUser, requireAdmin, adminController.updateQuestionInMock);
+router.delete('/admin/mocks/:id/questions/:questionId', authenticateUser, requireAdmin, adminController.deleteQuestionFromMock);
 router.delete('/admin/mocks/:id', authenticateUser, requireAdmin, adminController.deleteMock);
 
 // Question Bank Endpoints
 router.get('/admin/question-bank', authenticateUser, requireAdmin, adminController.getQuestionBank);
 router.post('/admin/question-bank/ingest', authenticateUser, requireAdmin, upload.single('pdf'), adminController.ingestToQuestionBank);
+router.delete('/admin/question-bank/clear', authenticateUser, requireAdmin, adminController.clearEntireQuestionBank);
+router.post('/admin/question-bank/clear', authenticateUser, requireAdmin, adminController.clearEntireQuestionBank);
 router.patch('/admin/question-bank/:id', authenticateUser, requireAdmin, adminController.updateQuestionInBank);
 router.delete('/admin/question-bank/:id', authenticateUser, requireAdmin, adminController.deleteQuestionFromBank);
 
@@ -79,7 +90,7 @@ router.post('/admin/generate-tests', authenticateUser, requireAdmin, adminContro
 // 5. Mock Tests & Attempt Engine
 // ==========================================
 router.get('/mocks', mocksController.getMocks);
-router.get('/mocks/:id', mocksController.getMockById);
+router.get('/mocks/:id', optionalAuth, mocksController.getMockById);
 router.post('/mocks/:id/attempt', optionalAuth, mocksController.submitAttempt);
 router.post('/mocks', authenticateUser, requireAdmin, mocksController.createMock);
 
@@ -104,7 +115,7 @@ router.delete('/stories/:id', authenticateUser, requireAdmin, storiesController.
 // ==========================================
 // 9. Missing Mock Key Submission
 // ==========================================
-router.get('/submissions', submissionsController.getSubmissions);
+router.get('/submissions', authenticateUser, requireAdmin, submissionsController.getSubmissions);
 router.post('/submissions', submissionsController.createSubmission);
 router.get('/submissions/:id', authenticateUser, requireAdmin, submissionsController.getSubmissionById);
 router.get('/submissions/:id/preview', authenticateUser, requireAdmin, submissionsController.previewSubmission);

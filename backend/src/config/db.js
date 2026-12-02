@@ -1,84 +1,183 @@
 import mongoose from 'mongoose';
 import dotenv from 'dotenv';
+import { redactSensitiveText } from './security.js';
 
 dotenv.config();
 
-let isConnected = false;
+let handlersAttached = false;
+let isConnecting = false;
 
-export const connectDB = async () => {
-  const customUri = process.env.MONGODB_URI;
-
-  // 1. Primary: If MONGODB_URI is provided (e.g. MongoDB Atlas cluster)
-  if (customUri && !customUri.includes('127.0.0.1:27017')) {
-    try {
-      const sanitized = customUri.replace(/\/\/([^:]+):([^@]+)@/, '//$1:****@');
-      console.log(`[Database] Connecting to MongoDB Atlas cluster at: ${sanitized}...`);
-
-      await mongoose.connect(customUri, {
-        serverSelectionTimeoutMS: 15000,
-        connectTimeoutMS: 15000,
-        socketTimeoutMS: 45000,
-        retryWrites: true,
-        w: 'majority'
-      });
-
-      isConnected = true;
-      console.log(`✅ [Database] Successfully connected to MongoDB Atlas cluster (${mongoose.connection.name})`);
-      setupConnectionHandlers();
-      return true;
-    } catch (err) {
-      console.warn(`\n⚠️  [Database] MongoDB Atlas connection failed: ${err.message}`);
-      if (err.message.includes('Could not connect to any servers') || err.message.includes('whitelist') || err.message.includes('ETIMEDOUT')) {
-        console.warn(`💡 [Database] Action required in MongoDB Atlas:`);
-        console.warn(`   1. Go to https://cloud.mongodb.com -> "Network Access"`);
-        console.warn(`   2. Click "Add IP Address" -> select "Allow Access From Anywhere" (0.0.0.0/0).`);
-        console.warn(`   Temporarily falling back to local MongoDB daemon...\n`);
-      }
-    }
-  }
-
-  // 2. Fallback: Local MongoDB daemon on 127.0.0.1:27017
+/**
+ * Safely masks database credentials from connection strings before logging
+ * Prevents password leakage in logs or monitoring systems
+ */
+export const sanitizeMongoUri = (uri) => {
+  if (!uri || typeof uri !== 'string') return '';
   try {
-    console.log('[Database] Connecting to local MongoDB at mongodb://127.0.0.1:27017/freemockmaster...');
-    await mongoose.connect('mongodb://127.0.0.1:27017/freemockmaster', {
-      serverSelectionTimeoutMS: 3000,
-      connectTimeoutMS: 3000
-    });
-    isConnected = true;
-    console.log('✅ [Database] Connected to local MongoDB at mongodb://127.0.0.1:27017/freemockmaster');
-    setupConnectionHandlers();
-    return true;
-  } catch (err) {
-    isConnected = false;
-    console.error('❌ [Database] Failed to connect to MongoDB:', err.message);
-    throw new Error('Database connection failed: ' + err.message);
+    const parsed = new URL(uri);
+    if (parsed.password) {
+      parsed.password = '****';
+    }
+    return parsed.toString();
+  } catch {
+    // Fallback regex for non-standard URI schemes or complex query parameters
+    return uri.replace(/\/\/([^:]+):([^@]+)@/, '//$1:****@');
   }
 };
 
+/**
+ * Common Mongoose connection options optimized for high-throughput and connection safety
+ */
+const getMongoOptions = () => ({
+  serverSelectionTimeoutMS: parseInt(process.env.DB_SERVER_SELECTION_TIMEOUT_MS || '15000', 10),
+  connectTimeoutMS: parseInt(process.env.DB_CONNECT_TIMEOUT_MS || '15000', 10),
+  socketTimeoutMS: parseInt(process.env.DB_SOCKET_TIMEOUT_MS || '45000', 10),
+  maxPoolSize: parseInt(process.env.DB_MAX_POOL_SIZE || '25', 10),
+  minPoolSize: parseInt(process.env.DB_MIN_POOL_SIZE || '2', 10),
+  retryWrites: true,
+  w: 'majority',
+  autoIndex: process.env.NODE_ENV !== 'production' // Best practice: disable auto-indexing in production
+});
+
+/**
+ * Attach lifecycle event listeners once to prevent EventEmitter memory leaks
+ */
 function setupConnectionHandlers() {
+  if (handlersAttached) return;
+  handlersAttached = true;
+
+  mongoose.connection.on('connected', () => {
+    console.log(`🔗 [Database] MongoDB connection established.`);
+  });
+
   mongoose.connection.on('disconnected', () => {
-    isConnected = false;
     console.warn('⚠️  [Database] MongoDB disconnected.');
   });
 
   mongoose.connection.on('reconnected', () => {
-    isConnected = true;
-    console.log('🔄 [Database] MongoDB reconnected.');
+    console.log('🔄 [Database] MongoDB reconnected successfully.');
   });
 
   mongoose.connection.on('error', (err) => {
-    console.error('❌ [Database] MongoDB connection error:', err.message);
+    console.error('❌ [Database] MongoDB connection error:', redactSensitiveText(err.message));
   });
 }
 
-export const isMongoConnected = () => {
-  return isConnected && mongoose.connection.readyState === 1;
-};
+/**
+ * Main Database Connection Function
+ * Supports MongoDB Atlas with transient retry logic, and conditional local development fallback
+ */
+export const connectDB = async (retries = 2, delayMs = 2000) => {
+  // 1. Return immediately if already connected
+  if (mongoose.connection.readyState === 1) {
+    return true;
+  }
 
-export const closeDB = async () => {
-  if (mongoose.connection.readyState !== 0) {
-    await mongoose.disconnect();
+  // 2. Prevent overlapping simultaneous connection attempts
+  if (isConnecting) {
+    console.log('[Database] Connection attempt already in progress, waiting...');
+    let waited = 0;
+    while (mongoose.connection.readyState === 2 && waited < 15000) {
+      await new Promise((r) => setTimeout(r, 250));
+      waited += 250;
+    }
+    return mongoose.connection.readyState === 1;
+  }
+
+  isConnecting = true;
+  setupConnectionHandlers();
+
+  const isProduction = process.env.NODE_ENV === 'production';
+  const customUri = (process.env.MONGODB_URI || '').trim();
+  const options = getMongoOptions();
+
+  try {
+    // 3. Primary: If MONGODB_URI is provided
+    if (customUri && !customUri.includes('127.0.0.1:27017')) {
+      const sanitized = sanitizeMongoUri(customUri);
+      console.log(`[Database] Connecting to primary MongoDB at: ${sanitized}...`);
+
+      for (let attempt = 1; attempt <= retries + 1; attempt++) {
+        try {
+          await mongoose.connect(customUri, options);
+          console.log(`✅ [Database] Successfully connected to MongoDB (${mongoose.connection.name} @ ${mongoose.connection.host || 'cluster'})`);
+          return true;
+        } catch (err) {
+          const safeMsg = redactSensitiveText(err.message);
+          const isLastAttempt = attempt === retries + 1;
+          console.warn(`⚠️  [Database] Connection attempt ${attempt}/${retries + 1} failed: ${safeMsg}`);
+
+          if (!isLastAttempt) {
+            console.log(`⏳ [Database] Retrying connection in ${delayMs / 1000}s...`);
+            await new Promise((r) => setTimeout(r, delayMs));
+            continue;
+          }
+
+          // In production, do NOT fall back to local MongoDB to prevent split-brain & data loss
+          if (isProduction) {
+            throw new Error(`Production database connection failed: ${safeMsg}`);
+          }
+
+          // Diagnostic guidance for development
+          if (
+            err.message.includes('Could not connect to any servers') ||
+            err.message.includes('whitelist') ||
+            err.message.includes('ETIMEDOUT') ||
+            err.name === 'MongooseServerSelectionError'
+          ) {
+            console.warn(`\n💡 [Database] MongoDB Atlas Network Troubleshooting:`);
+            console.warn(`   1. Open https://cloud.mongodb.com -> "Network Access"`);
+            console.warn(`   2. Ensure your current IP is whitelisted (or 0.0.0.0/0 for dev environments).`);
+            console.warn(`   3. Check database user credentials and cluster status.`);
+            console.warn(`   Falling back to local MongoDB daemon for development...\n`);
+          }
+        }
+      }
+    }
+
+    // 4. Local fallback (Only for non-production environments)
+    if (isProduction) {
+      throw new Error('MONGODB_URI must be configured with a valid remote MongoDB cluster in production.');
+    }
+
+    const localUri = process.env.LOCAL_MONGODB_URI || 'mongodb://127.0.0.1:27017/studynation';
+    console.log(`[Database] Connecting to local MongoDB at ${localUri}...`);
+
+    await mongoose.connect(localUri, {
+      ...options,
+      serverSelectionTimeoutMS: 3000,
+      connectTimeoutMS: 3000
+    });
+
+    console.log(`✅ [Database] Connected to local MongoDB (${mongoose.connection.name})`);
+    return true;
+  } catch (err) {
+    console.error('❌ [Database] Fatal connection error:', redactSensitiveText(err.message));
+    throw err;
+  } finally {
+    isConnecting = false;
   }
 };
 
-export default { connectDB, isMongoConnected, closeDB };
+/**
+ * Returns true if Mongoose has an active, ready connection
+ */
+export const isMongoConnected = () => {
+  return mongoose.connection.readyState === 1;
+};
+
+/**
+ * Gracefully disconnects from MongoDB
+ */
+export const closeDB = async () => {
+  if (mongoose.connection.readyState !== 0) {
+    try {
+      await mongoose.disconnect();
+      console.log('🛑 [Database] MongoDB connection closed.');
+    } catch (err) {
+      console.error('⚠️ [Database] Error closing MongoDB connection:', err.message);
+    }
+  }
+};
+
+export default { connectDB, isMongoConnected, closeDB, sanitizeMongoUri };

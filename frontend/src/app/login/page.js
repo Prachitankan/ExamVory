@@ -17,11 +17,10 @@ import {
   Eye,
   EyeOff,
   RefreshCw,
-  ExternalLink,
   Loader2
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { DSSSB_EXAM_CATEGORIES } from '../../utils/categories';
+import { ALL_EXAM_CATEGORIES } from '../../utils/categories';
 
 function LoginContent() {
   const router = useRouter();
@@ -41,11 +40,10 @@ function LoginContent() {
   const [regEmail, setRegEmail] = useState('');
   const [regMobile, setRegMobile] = useState('');
   const [regPassword, setRegPassword] = useState('');
-  const [targetExam, setTargetExam] = useState(DSSSB_EXAM_CATEGORIES[0]?.name || 'Assistant Section Officer (ASO)');
+  const [targetExam, setTargetExam] = useState(ALL_EXAM_CATEGORIES[0]?.name || 'Assistant Section Officer (ASO)');
 
   // Email Verification Stage
   const [isVerificationSent, setIsVerificationSent] = useState(false);
-  const [verificationLink, setVerificationLink] = useState(null);
   const [unverifiedEmail, setUnverifiedEmail] = useState(null);
   const [resending, setResending] = useState(false);
   const [resendCooldown, setResendCooldown] = useState(0);
@@ -115,7 +113,6 @@ function LoginContent() {
 
       if (data && data.requiresEmailVerification) {
         setIsVerificationSent(true);
-        setVerificationLink(data.verificationLink || null);
         setSuccessMsg('Authentication link sent to your email address!');
         setResendCooldown(45);
       } else {
@@ -140,36 +137,11 @@ function LoginContent() {
     try {
       const data = await resendVerification(emailToUse.trim().toLowerCase());
       setSuccessMsg(data.message || `A fresh authentication link has been sent to ${emailToUse}.`);
-      if (data.verificationLink) {
-        setVerificationLink(data.verificationLink);
-      }
       setResendCooldown(45);
     } catch (err) {
       setError(err.message || 'Failed to resend verification link.');
     } finally {
       setResending(false);
-    }
-  };
-
-  // 1-Click Quick Demo Sign In
-  const handleInstantDemoLogin = async (role) => {
-    setError('');
-    setUnverifiedEmail(null);
-    setLoading(true);
-    try {
-      let loggedUser;
-      if (role === 'admin') {
-        loggedUser = await login('admin@freemockmaster.com', 'password123');
-        setSuccessMsg('Logged in as Administrator! Redirecting to Admin Panel...');
-        setTimeout(() => router.push('/admin'), 400);
-      } else {
-        loggedUser = await login('pooja@example.com', 'password123');
-        setSuccessMsg('Logged in as Pooja Sharma! Redirecting to Candidate Dashboard...');
-        setTimeout(() => router.push('/dashboard'), 400);
-      }
-    } catch (err) {
-      setError(err.message || 'Demo login failed.');
-      setLoading(false);
     }
   };
 
@@ -238,7 +210,7 @@ function LoginContent() {
             >
               <img
                 src="/logo.png"
-                alt="FreeMockMaster Logo"
+                alt="Study Nation Logo"
                 width={46}
                 height={46}
                 style={{ width: '100%', height: '100%', objectFit: 'cover' }}
@@ -446,44 +418,6 @@ function LoginContent() {
                 ⚠️ <strong>Important:</strong> Your registration is NOT completed yet. You must click the verification link in your email to complete registration and activate your account.
               </div>
             </div>
-
-            {/* Quick Dev Mode Action for Instant Testing */}
-            {verificationLink && (
-              <div
-                style={{
-                  padding: '14px',
-                  borderRadius: 12,
-                  background: 'rgba(56, 189, 248, 0.1)',
-                  border: '1px solid rgba(56, 189, 248, 0.3)',
-                  marginBottom: 20,
-                  textAlign: 'left'
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6, color: '#38bdf8', fontWeight: 700, fontSize: '0.8rem', marginBottom: 6 }}>
-                  <Sparkles size={15} />
-                  <span>Local Development Mode: Direct Link</span>
-                </div>
-                <p style={{ margin: '0 0 10px 0', fontSize: '0.76rem', color: '#94a3b8' }}>
-                  Since emails in local dev are logged to console, click below to verify immediately:
-                </p>
-                <Link
-                  href={verificationLink.replace('http://localhost:3000', '')}
-                  className="btn btn-primary btn-sm"
-                  style={{
-                    width: '100%',
-                    justifyContent: 'center',
-                    textDecoration: 'none',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 6,
-                    fontSize: '0.84rem'
-                  }}
-                >
-                  <span>Click to Verify Account Now</span>
-                  <ExternalLink size={14} />
-                </Link>
-              </div>
-            )}
 
             <div style={{ display: 'grid', gap: 10 }}>
               <button
@@ -734,7 +668,7 @@ function LoginContent() {
                   outline: 'none'
                 }}
               >
-                {DSSSB_EXAM_CATEGORIES.map((cat) => (
+                {ALL_EXAM_CATEGORIES.map((cat) => (
                   <option key={cat.id} value={cat.name} style={{ background: '#ffffff', color: 'var(--text-main)' }}>
                     {cat.name}
                   </option>
@@ -784,63 +718,6 @@ function LoginContent() {
               {loading ? 'Dispatching Verification Link...' : 'Register & Send Verification Link →'}
             </button>
           </form>
-        )}
-
-        {/* 1-Click Instant Demo Credentials */}
-        {!isVerificationSent && (
-          <div style={{ marginTop: 26, paddingTop: 20, borderTop: '1px solid var(--border-subtle)' }}>
-            <p
-              style={{
-                fontSize: '0.78rem',
-                color: 'var(--text-muted)',
-                marginBottom: 10,
-                textAlign: 'center',
-                fontWeight: 700,
-                textTransform: 'uppercase',
-                letterSpacing: '0.04em'
-              }}
-            >
-              ⚡ 1-Click Quick Demo Sign In:
-            </p>
-
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-              <button
-                type="button"
-                className="btn btn-soft btn-sm"
-                onClick={() => handleInstantDemoLogin('candidate')}
-                disabled={loading}
-                style={{
-                  fontSize: '0.8rem',
-                  fontWeight: 700,
-                  justifyContent: 'center',
-                  background: 'rgba(2, 132, 199, 0.08)',
-                  borderColor: 'rgba(2, 132, 199, 0.25)',
-                  color: '#0284c7'
-                }}
-              >
-                <User size={14} />
-                <span>Candidate (Pooja)</span>
-              </button>
-
-              <button
-                type="button"
-                className="btn btn-soft btn-sm"
-                onClick={() => handleInstantDemoLogin('admin')}
-                disabled={loading}
-                style={{
-                  fontSize: '0.8rem',
-                  fontWeight: 700,
-                  justifyContent: 'center',
-                  background: 'rgba(147, 51, 234, 0.08)',
-                  borderColor: 'rgba(147, 51, 234, 0.25)',
-                  color: '#7e22ce'
-                }}
-              >
-                <ShieldCheck size={14} />
-                <span>Admin (Officer)</span>
-              </button>
-            </div>
-          </div>
         )}
       </div>
     </div>

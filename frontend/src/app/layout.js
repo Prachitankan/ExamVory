@@ -5,11 +5,11 @@ import AuthModal from '../components/AuthModal';
 import { AuthProvider } from '../context/AuthContext';
 
 export const metadata = {
-  title: 'FreeMockMaster | DSSSB All Free Mocks By Raj',
-  description: 'Practice real exam-shift mock tests with bilingual question simulation, real negative marking (-0.25), and automated answer-sheet rank & score calculation.',
+  title: 'Study Nation | All Government Exam Free Mocks & Score Predictor',
+  description: 'Practice real exam-shift mock tests across SSC, Banking, Railways, DSSSB & State PSC with bilingual question simulation, official negative marking, and automated answer-sheet rank & score calculation.',
   icons: {
-    icon: '/logo.png',
-    shortcut: '/logo.png',
+    icon: '/favicon.png',
+    shortcut: '/favicon.png',
     apple: '/logo.png'
   }
 };

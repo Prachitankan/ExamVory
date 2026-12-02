@@ -1,7 +1,7 @@
 {
-  "name": "mockmaster-backend",
+  "name": "study-nation-backend",
   "version": "1.0.0",
-  "description": "Backend REST API for FreeMockMaster Clone",
+  "description": "Backend REST API for Study Nation Exam Platform",
   "main": "src/server.js",
   "type": "module",
   "scripts": {
@@ -10,9 +10,11 @@
     "free:port": "powershell -Command \"$p = (Get-NetTCPConnection -LocalPort 5000 -ErrorAction SilentlyContinue).OwningProcess; if ($p) { Stop-Process -Id $p -Force; Write-Host 'Port 5000 freed!' } else { Write-Host 'Port 5000 is already free.' }\""
   },
   "keywords": [
+    "study-nation",
     "mock-test",
-    "dsssb",
     "ssc",
+    "banking",
+    "dsssb",
     "exam-prep"
   ],
   "author": "",
@@ -22,8 +24,8 @@
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
-    "jsonwebtoken": "^9.0.2",
     "mongoose": "^9.11.4",
+    "jsonwebtoken": "^9.0.2",
     "multer": "^2.5.0",
     "nodemailer": "^10.3.1",
     "pdf-parse": "^2.4.5"

@@ -189,8 +189,9 @@ export default function AdminDashboardPage() {
     setActionLoading(true);
     setMsg({ text: '', type: '' });
     try {
-      const savedToken = localStorage.getItem('mockmaster_token');
-      const res = await fetch('http://localhost:5000/api/admin/users/export/csv', {
+      const savedToken = localStorage.getItem('studynation_token');
+      const apiBase = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api';
+      const res = await fetch(`${apiBase}/admin/users/export/csv`, {
         headers: {
           Authorization: `Bearer ${savedToken}`
         }
@@ -301,20 +302,6 @@ export default function AdminDashboardPage() {
     return true;
   });
 
-  // Filter mocks
-  const filteredMocks = mocks.filter((m) => {
-    if (mockTypeFilter !== 'ALL' && m.mockType !== mockTypeFilter) return false;
-    if (mockSearch.trim()) {
-      const q = mockSearch.toLowerCase();
-      return (
-        (m.title && m.title.toLowerCase().includes(q)) ||
-        (m.category && m.category.toLowerCase().includes(q)) ||
-        (m.shift && m.shift.toLowerCase().includes(q))
-      );
-    }
-    return true;
-  });
-
   return (
     <div style={{ minHeight: '85vh', paddingBottom: 60 }}>
       {/* Admin Header Hero */}
@@ -354,7 +341,7 @@ export default function AdminDashboardPage() {
                   }}
                 >
                   <ShieldCheck size={13} color="#9333ea" />
-                  FreeMockMaster Admin Portal
+                  Study Nation Admin Portal
                 </span>
 
                 <span
@@ -474,6 +461,7 @@ export default function AdminDashboardPage() {
               </div>
               <div style={{ fontSize: '0.72rem', color: 'var(--text-dim)' }}>
                 {mocks.filter(m => m.mockType === 'FULL').length} Full • {mocks.filter(m => m.mockType === 'SECTIONAL').length} Sectional
+                {metrics.pendingMocksCount > 0 ? ` • ${metrics.pendingMocksCount} Pending Verification` : ''}
               </div>
             </div>
 
@@ -482,7 +470,7 @@ export default function AdminDashboardPage() {
               <div style={{ fontSize: '1.6rem', fontWeight: 800, color: 'var(--text-main)', fontFamily: 'Outfit', marginTop: 4 }}>
                 {users.length}
               </div>
-              <div style={{ fontSize: '0.72rem', color: '#059669', fontWeight: 600 }}>Stored in MongoDB Atlas</div>
+              <div style={{ fontSize: '0.72rem', color: '#059669', fontWeight: 600 }}>Primary Database Active</div>
             </div>
 
             <div className="clay-card" style={{ padding: '16px 18px', borderRadius: 14, background: '#f8fafc', border: '1px solid var(--border-subtle)', boxShadow: '0 2px 8px rgba(0, 0, 0, 0.03)' }}>
@@ -740,8 +728,8 @@ export default function AdminDashboardPage() {
                                 {(u.name || 'A')[0].toUpperCase()}
                               </div>
                               <div>
-                                <div style={{ fontWeight: 800, color: 'var(--text-main)', fontSize: '0.92rem' }}>{u.name}</div>
-                                <div style={{ fontSize: '0.78rem', color: '#475569', fontWeight: 600, marginTop: 2 }}>
+                                <div style={{ fontWeight: 800, color: '#0f172a', fontSize: '0.94rem' }}>{u.name}</div>
+                                <div style={{ fontSize: '0.8rem', color: '#334155', fontWeight: 600, marginTop: 2 }}>
                                   {u.email} • {u.mobile || 'No Mobile'}
                                 </div>
                               </div>
@@ -749,7 +737,7 @@ export default function AdminDashboardPage() {
                           </td>
 
                           <td style={{ padding: '14px 18px' }}>
-                            <span style={{ fontSize: '0.84rem', color: '#0284c7', fontWeight: 700 }}>
+                            <span style={{ fontSize: '0.88rem', color: '#0369a1', fontWeight: 800 }}>
                               {u.targetExam || 'General'}
                             </span>
                           </td>
@@ -758,13 +746,13 @@ export default function AdminDashboardPage() {
                             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                               <span
                                 style={{
-                                  fontSize: '0.7rem',
+                                  fontSize: '0.72rem',
                                   fontWeight: 800,
-                                  padding: '3px 8px',
+                                  padding: '4px 9px',
                                   borderRadius: 6,
-                                  background: u.role === 'admin' ? 'rgba(124, 58, 237, 0.08)' : 'rgba(79, 70, 229, 0.08)',
-                                  color: u.role === 'admin' ? '#6d28d9' : '#4338ca',
-                                  border: u.role === 'admin' ? '1px solid rgba(124, 58, 237, 0.25)' : '1px solid rgba(79, 70, 229, 0.25)'
+                                  background: u.role === 'admin' ? '#f3e8ff' : '#e0e7ff',
+                                  color: u.role === 'admin' ? '#581c87' : '#1e1b4b',
+                                  border: u.role === 'admin' ? '1px solid #c084fc' : '1px solid #a5b4fc'
                                 }}
                               >
                                 {u.role.toUpperCase()}
@@ -772,13 +760,13 @@ export default function AdminDashboardPage() {
 
                               <span
                                 style={{
-                                  fontSize: '0.7rem',
+                                  fontSize: '0.72rem',
                                   fontWeight: 800,
-                                  padding: '3px 8px',
+                                  padding: '4px 9px',
                                   borderRadius: 6,
-                                  background: u.status === 'active' ? 'rgba(5, 150, 105, 0.1)' : 'rgba(225, 29, 72, 0.1)',
-                                  color: u.status === 'active' ? '#047857' : '#be123c',
-                                  border: u.status === 'active' ? '1px solid rgba(5, 150, 105, 0.25)' : '1px solid rgba(225, 29, 72, 0.25)'
+                                  background: u.status === 'active' ? '#dcfce7' : '#fee2e2',
+                                  color: u.status === 'active' ? '#14532d' : '#7f1d1d',
+                                  border: u.status === 'active' ? '1px solid #86efac' : '1px solid #fca5a5'
                                 }}
                               >
                                 {u.status}
@@ -789,21 +777,21 @@ export default function AdminDashboardPage() {
                           <td style={{ padding: '14px 18px' }}>
                             <span
                               style={{
-                                fontSize: '0.76rem',
-                                fontWeight: 700,
+                                fontSize: '0.8rem',
+                                fontWeight: 800,
                                 display: 'inline-flex',
                                 alignItems: 'center',
-                                gap: 5,
-                                color: u.isEmailVerified ? '#047857' : '#be123c'
+                                gap: 6,
+                                color: u.isEmailVerified ? '#15803d' : '#b91c1c'
                               }}
                             >
-                              {u.isEmailVerified ? <CheckCircle2 size={14} color="#059669" /> : <XCircle size={14} color="#dc2626" />}
+                              {u.isEmailVerified ? <CheckCircle2 size={15} color="#16a34a" /> : <XCircle size={15} color="#dc2626" />}
                               <span>{u.isEmailVerified ? 'Verified' : 'Pending Link'}</span>
                             </span>
                           </td>
 
                           <td style={{ padding: '14px 18px' }}>
-                            <span style={{ fontWeight: 800, color: '#d97706', fontSize: '0.95rem' }}>
+                            <span style={{ fontWeight: 800, color: '#b45309', fontSize: '1rem' }}>
                               {u.totalTestsAttempted || 0}
                             </span>
                           </td>
@@ -813,7 +801,15 @@ export default function AdminDashboardPage() {
                               <button
                                 onClick={() => handleViewProfile(u.id)}
                                 className="btn btn-soft btn-sm"
-                                style={{ fontSize: '0.78rem', padding: '5px 12px', gap: 5, fontWeight: 600 }}
+                                style={{
+                                  fontSize: '0.8rem',
+                                  padding: '6px 12px',
+                                  gap: 5,
+                                  fontWeight: 700,
+                                  color: '#0f172a',
+                                  borderColor: '#cbd5e1',
+                                  background: '#ffffff'
+                                }}
                                 title="View Profile"
                               >
                                 <Eye size={13} />
@@ -823,7 +819,15 @@ export default function AdminDashboardPage() {
                               <button
                                 onClick={() => handleOpenEdit(u)}
                                 className="btn btn-soft btn-sm"
-                                style={{ fontSize: '0.78rem', padding: '5px 12px', gap: 5, fontWeight: 600 }}
+                                style={{
+                                  fontSize: '0.8rem',
+                                  padding: '6px 12px',
+                                  gap: 5,
+                                  fontWeight: 700,
+                                  color: '#0f172a',
+                                  borderColor: '#cbd5e1',
+                                  background: '#ffffff'
+                                }}
                                 title="Edit Candidate"
                               >
                                 <Edit2 size={13} />

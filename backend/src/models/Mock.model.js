@@ -17,6 +17,11 @@ const MockSchema = new mongoose.Schema(
       required: true,
       index: true
     },
+    exam: {
+      type: String,
+      default: 'DSSSB',
+      index: true
+    },
     examYear: {
       type: Number,
       default: 2024
@@ -38,6 +43,10 @@ const MockSchema = new mongoose.Schema(
       default: 120
     },
     totalQuestions: {
+      type: Number,
+      default: 200
+    },
+    totalMarks: {
       type: Number,
       default: 200
     },
@@ -75,12 +84,65 @@ const MockSchema = new mongoose.Schema(
       default: {
         noSectionSwitch: true,
         sectionalTimer: false,
-        timerMinutes: 120
+        timerMinutes: 120,
+        sectionalDurationMinutes: 0
       }
+    },
+    markingScheme: {
+      type: Object,
+      default: {
+        correct: 1,
+        incorrect: -0.25
+      }
+    },
+    isPYQ: {
+      type: Boolean,
+      default: false,
+      index: true
+    },
+    targetCategories: {
+      type: [String],
+      default: []
     },
     isSolved: {
       type: Boolean,
       default: true
+    },
+    status: {
+      type: String,
+      enum: ['PENDING_REVIEW', 'PUBLISHED', 'REJECTED'],
+      default: 'PUBLISHED',
+      index: true
+    },
+    isPublished: {
+      type: Boolean,
+      default: true,
+      index: true
+    },
+    isLive: {
+      type: Boolean,
+      default: true
+    },
+    verifiedAt: {
+      type: Date,
+      default: null
+    },
+    verifiedBy: {
+      type: String,
+      default: null
+    },
+    sourceType: {
+      type: String,
+      default: 'MANUAL'
+    },
+    batchId: {
+      type: String,
+      default: null,
+      index: true
+    },
+    description: {
+      type: String,
+      default: ''
     },
     sections: {
       type: [String],

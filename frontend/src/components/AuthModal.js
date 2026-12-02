@@ -14,11 +14,10 @@ import {
   Sparkles,
   ShieldCheck,
   RefreshCw,
-  ExternalLink,
   ArrowLeft,
   CheckCircle2
 } from 'lucide-react';
-import { DSSSB_EXAM_CATEGORIES } from '../utils/categories';
+import { ALL_EXAM_CATEGORIES } from '../utils/categories';
 
 export default function AuthModal() {
   const router = useRouter();
@@ -33,11 +32,10 @@ export default function AuthModal() {
   const [email, setEmail] = useState('');
   const [mobile, setMobile] = useState('');
   const [regPassword, setRegPassword] = useState('');
-  const [targetExam, setTargetExam] = useState(DSSSB_EXAM_CATEGORIES[0]?.name || 'Assistant Section Officer (ASO)');
+  const [targetExam, setTargetExam] = useState(ALL_EXAM_CATEGORIES[0]?.name || 'Assistant Section Officer (ASO)');
 
   // Email verification state
   const [isVerificationSent, setIsVerificationSent] = useState(false);
-  const [verificationLink, setVerificationLink] = useState(null);
   const [unverifiedEmail, setUnverifiedEmail] = useState(null);
   const [resending, setResending] = useState(false);
   const [resendCooldown, setResendCooldown] = useState(0);
@@ -90,7 +88,6 @@ export default function AuthModal() {
       const data = await register(name, email, mobile, regPassword, targetExam);
       if (data && data.requiresEmailVerification) {
         setIsVerificationSent(true);
-        setVerificationLink(data.verificationLink || null);
         setSuccessMsg('Authentication link sent to your email!');
         setResendCooldown(45);
       } else {
@@ -114,35 +111,11 @@ export default function AuthModal() {
     try {
       const data = await resendVerification(emailToUse.trim().toLowerCase());
       setSuccessMsg(data.message || `A fresh link has been sent to ${emailToUse}.`);
-      if (data.verificationLink) {
-        setVerificationLink(data.verificationLink);
-      }
       setResendCooldown(45);
     } catch (err) {
       setError(err.message || 'Failed to resend verification link.');
     } finally {
       setResending(false);
-    }
-  };
-
-  const handleDemoFill = async (role) => {
-    setError('');
-    setUnverifiedEmail(null);
-    setLoading(true);
-    try {
-      let loggedUser;
-      if (role === 'admin') {
-        loggedUser = await login('admin@freemockmaster.com', 'password123');
-        closeAuthModal();
-        router.push('/admin');
-      } else {
-        loggedUser = await login('pooja@example.com', 'password123');
-        closeAuthModal();
-        router.push('/dashboard');
-      }
-    } catch (err) {
-      setError(err.message || 'Demo login failed.');
-      setLoading(false);
     }
   };
 
@@ -154,12 +127,11 @@ export default function AuthModal() {
             <div
               className="brand-mark has-logo"
               style={{
-                width: 40,
-                height: 40,
+                width: 38,
+                height: 38,
                 borderRadius: '50%',
                 overflow: 'hidden',
-                background: '#e0e7ff',
-                border: '2px solid rgba(79, 70, 229, 0.3)',
+                background: 'transparent',
                 display: 'inline-flex',
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -168,10 +140,10 @@ export default function AuthModal() {
             >
               <img
                 src="/logo.png"
-                alt="FreeMockMaster Logo"
-                width={40}
-                height={40}
-                style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                alt="Study Nation Logo"
+                width={38}
+                height={38}
+                style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block' }}
               />
             </div>
             <h3 style={{ margin: 0, fontSize: '1.25rem', color: 'var(--text-main)', fontFamily: 'Outfit', fontWeight: 800 }}>
@@ -311,23 +283,6 @@ export default function AuthModal() {
               We dispatched a secure authentication link to <strong style={{ color: '#0284c7' }}>{email}</strong>. Please click the link to activate your account.
             </p>
 
-            {verificationLink && (
-              <div style={{ padding: '10px 14px', borderRadius: 10, background: 'rgba(56, 189, 248, 0.1)', border: '1px solid rgba(56, 189, 248, 0.3)', marginBottom: 16, textAlign: 'left' }}>
-                <span style={{ fontSize: '0.74rem', color: '#38bdf8', fontWeight: 700, display: 'block', marginBottom: 6 }}>
-                  ⚡ Quick Local Test:
-                </span>
-                <Link
-                  href={verificationLink.replace('http://localhost:3000', '')}
-                  onClick={closeAuthModal}
-                  className="btn btn-primary btn-sm"
-                  style={{ width: '100%', justifyContent: 'center', textDecoration: 'none', display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.8rem' }}
-                >
-                  <span>Verify Account Directly Now</span>
-                  <ExternalLink size={13} />
-                </Link>
-              </div>
-            )}
-
             <button
               type="button"
               onClick={() => handleResendLink(email)}
@@ -419,7 +374,7 @@ export default function AuthModal() {
             <div className="form-field">
               <label>Target Exam</label>
               <select value={targetExam} onChange={(e) => setTargetExam(e.target.value)}>
-                {DSSSB_EXAM_CATEGORIES.map((cat) => (
+                {ALL_EXAM_CATEGORIES.map((cat) => (
                   <option key={cat.id} value={cat.name}>
                     {cat.name}
                   </option>
@@ -448,35 +403,6 @@ export default function AuthModal() {
               {loading ? 'Sending Verification Link...' : 'Register & Send Verification Link →'}
             </button>
           </form>
-        )}
-
-        {/* 1-Click Quick Demo logins */}
-        {!isVerificationSent && (
-          <div style={{ marginTop: 20, paddingTop: 16, borderTop: '1px solid var(--border-subtle)' }}>
-            <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: 10, textAlign: 'center', fontWeight: 700 }}>
-              ⚡ 1-Click Demo Profile Login:
-            </p>
-            <div style={{ display: 'flex', gap: 10 }}>
-              <button
-                type="button"
-                className="btn btn-soft btn-sm"
-                style={{ flex: 1, fontSize: '0.8rem', justifyContent: 'center' }}
-                onClick={() => handleDemoFill('candidate')}
-                disabled={loading}
-              >
-                Candidate (Pooja)
-              </button>
-              <button
-                type="button"
-                className="btn btn-soft btn-sm"
-                style={{ flex: 1, fontSize: '0.8rem', justifyContent: 'center', borderColor: 'rgba(168, 85, 247, 0.3)', color: '#c084fc' }}
-                onClick={() => handleDemoFill('admin')}
-                disabled={loading}
-              >
-                Admin (Officer)
-              </button>
-            </div>
-          </div>
         )}
       </div>
     </div>

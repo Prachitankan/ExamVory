@@ -21,7 +21,7 @@ import {
   Search,
   BookOpen
 } from 'lucide-react';
-import { getCategoryBySlug, DSSSB_EXAM_CATEGORIES } from '../../../utils/categories';
+import { getCategoryBySlug, DSSSB_EXAM_CATEGORIES, mockMatchesCategory } from '../../../utils/categories';
 import { fetchApi } from '../../../utils/api';
 
 export default function CategoryFormatSelectionPage({ params: propParams }) {
@@ -29,33 +29,29 @@ export default function CategoryFormatSelectionPage({ params: propParams }) {
   const router = useRouter();
   const slug = propParams?.slug || hookParams?.slug;
 
-  // Synchronous category resolution for SSR & client
-  const category = useMemo(() => getCategoryBySlug(slug), [slug]);
+  const [allMocks, setAllMocks] = useState([]);
+  const category = useMemo(() => getCategoryBySlug(slug, allMocks), [slug, allMocks]);
 
   const [mocks, setMocks] = useState([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    if (category) {
-      loadCategoryMocks(category);
-    }
-  }, [category]);
+    loadCategoryMocks();
+  }, [slug]);
 
-  const loadCategoryMocks = async (cat) => {
+  const loadCategoryMocks = async () => {
     setLoading(true);
     try {
       const data = await fetchApi('/mocks');
-      const allMocks = data.mocks || [];
-      if (cat) {
-        const catMocks = allMocks.filter(
-          (m) =>
-            m.category.toLowerCase() === cat.name.toLowerCase() ||
-            m.category.toLowerCase().includes(cat.shortName.toLowerCase()) ||
-            cat.name.toLowerCase().includes(m.category.toLowerCase())
-        );
+      const loaded = data.mocks || [];
+      setAllMocks(loaded);
+
+      const resolvedCat = getCategoryBySlug(slug, loaded);
+      if (resolvedCat) {
+        const catMocks = loaded.filter((m) => mockMatchesCategory(m, resolvedCat));
         setMocks(catMocks);
       } else {
-        setMocks(allMocks);
+        setMocks(loaded);
       }
     } catch (err) {
       console.error('Failed to load mocks for category:', err);
@@ -75,10 +71,10 @@ export default function CategoryFormatSelectionPage({ params: propParams }) {
   if (!category) {
     return (
       <div className="container" style={{ padding: '60px 0', minHeight: '60vh' }}>
-        <div className="clay-card" style={{ maxWidth: 600, margin: '0 auto', textAlign: 'center', padding: 40 }}>
-          <h2 style={{ fontSize: '1.6rem', color: '#fff', marginBottom: 14 }}>Exam Category Not Found</h2>
+        <div className="clay-card" style={{ maxWidth: 600, margin: '0 auto', textAlign: 'center', padding: 40, background: '#ffffff', border: '1px solid var(--border-subtle)' }}>
+          <h2 style={{ fontSize: '1.6rem', color: 'var(--text-main)', marginBottom: 14 }}>Exam Category Not Found</h2>
           <p style={{ color: 'var(--text-muted)', marginBottom: 24 }}>
-            The requested DSSSB exam category "{slug}" could not be found in our catalog.
+            The requested exam category "{slug}" could not be found in our catalog.
           </p>
           <Link href="/" className="btn btn-primary" style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
             <ArrowLeft size={16} />

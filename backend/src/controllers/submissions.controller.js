@@ -1,4 +1,5 @@
 import { db } from '../models/db.js';
+import { sendServerError } from '../config/security.js';
 import { parsePaperFromUrl, buildMockModels } from '../utils/pdfParser.js';
 import { normalizeCanonicalUrl } from '../utils/deduplication.js';
 
@@ -28,8 +29,7 @@ export const getSubmissions = async (req, res) => {
       submissions
     });
   } catch (err) {
-    console.error('Failed to get submissions:', err);
-    return res.status(500).json({ error: 'Failed to fetch mock submissions', details: err.message });
+    return sendServerError(res, 'Failed to fetch mock submissions', err);
   }
 };
 
@@ -48,7 +48,7 @@ export const getSubmissionById = async (req, res) => {
 
     return res.json({ submission });
   } catch (err) {
-    return res.status(500).json({ error: 'Failed to fetch submission', details: err.message });
+    return sendServerError(res, 'Failed to fetch submission', err);
   }
 };
 
@@ -114,8 +114,7 @@ export const createSubmission = async (req, res) => {
       submission: sub
     });
   } catch (err) {
-    console.error('Failed to create submission:', err);
-    return res.status(500).json({ error: 'Failed to submit mock URL', details: err.message });
+    return sendServerError(res, 'Failed to submit mock URL', err);
   }
 };
 
@@ -174,11 +173,7 @@ export const previewSubmission = async (req, res) => {
       }
     });
   } catch (err) {
-    console.error('Preview submission error:', err);
-    return res.status(502).json({
-      error: 'Failed to fetch or parse paper from link: ' + err.message,
-      details: err.message
-    });
+    return sendServerError(res, 'Failed to fetch or parse paper from the provided link.', err, 502);
   }
 };
 
@@ -254,12 +249,33 @@ export const approveSubmission = async (req, res) => {
       });
     }
 
-    // 4. Save Full Mock to database
-    await db.saveMock(fullMock);
+    // 4. Save Full Mock to database (Explicitly approved by Admin from Submissions)
+    const adminIdentity = req.user?.email || req.user?.name || 'Admin';
+    await db.saveMock({
+      ...fullMock,
+      status: 'PUBLISHED',
+      isPublished: true,
+      isLive: true,
+      verifiedAt: new Date(),
+      verifiedBy: adminIdentity,
+      sourceType: 'SUBMISSION'
+    });
 
     // 5. Save all Sectional Mocks to database in parallel
     if (Array.isArray(sectionalMocks) && sectionalMocks.length > 0) {
-      await Promise.all(sectionalMocks.map(secMock => db.saveMock(secMock)));
+      await Promise.all(
+        sectionalMocks.map(secMock =>
+          db.saveMock({
+            ...secMock,
+            status: 'PUBLISHED',
+            isPublished: true,
+            isLive: true,
+            verifiedAt: new Date(),
+            verifiedBy: adminIdentity,
+            sourceType: 'SUBMISSION'
+          })
+        )
+      );
     }
 
     // 6. Update submission status in database
@@ -292,11 +308,7 @@ export const approveSubmission = async (req, res) => {
       submission: updatedSub
     });
   } catch (err) {
-    console.error('Approve submission error:', err);
-    return res.status(500).json({
-      error: 'Failed to approve and transform submission: ' + err.message,
-      details: err.message
-    });
+    return sendServerError(res, 'Failed to approve and transform submission.', err);
   }
 };
 
@@ -322,8 +334,7 @@ export const rejectSubmission = async (req, res) => {
       deletedId: id
     });
   } catch (err) {
-    console.error('Reject submission error:', err);
-    return res.status(500).json({ error: 'Failed to reject submission', details: err.message });
+    return sendServerError(res, 'Failed to reject submission', err);
   }
 };
 
@@ -346,7 +357,7 @@ export const deleteSubmission = async (req, res) => {
       id
     });
   } catch (err) {
-    return res.status(500).json({ error: 'Failed to delete submission', details: err.message });
+    return sendServerError(res, 'Failed to delete submission', err);
   }
 };
 
@@ -380,7 +391,7 @@ export const updateSubmissionStatus = async (req, res) => {
 
     return res.json({ message: 'Submission status updated', submission: sub });
   } catch (err) {
-    return res.status(500).json({ error: 'Failed to update submission status', details: err.message });
+    return sendServerError(res, 'Failed to update submission status', err);
   }
 };
 

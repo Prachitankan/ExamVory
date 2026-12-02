@@ -182,7 +182,7 @@ function VerifyEmailContent() {
             >
               <img
                 src="/logo.png"
-                alt="FreeMockMaster Logo"
+                alt="Study Nation Logo"
                 width={52}
                 height={52}
                 style={{ width: '100%', height: '100%', objectFit: 'cover' }}
@@ -214,7 +214,7 @@ function VerifyEmailContent() {
               Verifying Your Account
             </h1>
             <p style={{ color: 'var(--text-muted)', fontSize: '0.92rem', lineHeight: 1.5, margin: '0 0 24px 0' }}>
-              Validating your cryptographic authentication token with FreeMockMaster security server...
+              Validating your cryptographic authentication token with Study Nation security server...
             </p>
           </div>
         )}

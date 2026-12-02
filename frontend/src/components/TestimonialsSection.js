@@ -26,9 +26,9 @@ export default function TestimonialsSection() {
 
   const [reviews, setReviews] = useState([]);
   const [metrics, setMetrics] = useState({
-    totalReviews: 14,
-    averageRating: 4.9,
-    breakdown: { 5: 13, 4: 1, 3: 0, 2: 0, 1: 0 }
+    totalReviews: 0,
+    averageRating: 0,
+    breakdown: { 5: 0, 4: 0, 3: 0, 2: 0, 1: 0 }
   });
   const [loading, setLoading] = useState(true);
 
@@ -202,7 +202,7 @@ export default function TestimonialsSection() {
               Live Candidate Reviews & Ratings
             </span>
             <h2 style={{ fontSize: 'clamp(1.6rem, 3.8vw, 2.2rem)', fontWeight: 800, fontFamily: 'Outfit', color: 'var(--text-main)', margin: '8px 0' }}>
-              What Aspirants Say About FreeMockMaster
+              What Aspirants Say About Study Nation
             </h2>
             <p style={{ color: 'var(--text-muted)', fontSize: '0.92rem', margin: 0, lineHeight: 1.6 }}>
               Real examination feedback from selected candidates and active aspirants preparing for exams with authentic TCS iON shift simulations.
@@ -234,7 +234,7 @@ export default function TestimonialsSection() {
             >
               <div style={{ textAlign: 'center' }}>
                 <div style={{ fontSize: '1.8rem', fontWeight: 800, color: '#d97706', fontFamily: 'Outfit', lineHeight: 1 }}>
-                  {metrics.averageRating || 4.9}
+                  {metrics.averageRating > 0 ? metrics.averageRating : '0.0'}
                 </div>
                 <div style={{ display: 'flex', gap: 2, marginTop: 4, justifyContent: 'center' }}>
                   {[1, 2, 3, 4, 5].map((s) => (
@@ -451,7 +451,7 @@ export default function TestimonialsSection() {
               No {selectedStar}-Star Reviews Found
             </h3>
             <p style={{ color: 'var(--text-muted)', fontSize: '0.88rem', maxWidth: 460, margin: '0 auto 20px auto', lineHeight: 1.5 }}>
-              All aspirants have rated FreeMockMaster 4 or 5 stars! If you have attempted our tests, feel free to share your review.
+              All aspirants have rated Study Nation 4 or 5 stars! If you have attempted our tests, feel free to share your review.
             </p>
             <div style={{ display: 'flex', gap: 12, justifyContent: 'center' }}>
               <button onClick={() => setSelectedStar('all')} className="btn btn-soft btn-sm">

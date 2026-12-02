@@ -24,7 +24,7 @@ import {
   SlidersHorizontal,
   ChevronRight
 } from 'lucide-react';
-import { getCategoryBySlug } from '../../../../utils/categories';
+import { getCategoryBySlug, mockMatchesCategory } from '../../../../utils/categories';
 import { fetchApi } from '../../../../utils/api';
 
 export default function CategoryMocksByFormatPage({ params: propParams }) {
@@ -54,13 +54,9 @@ export default function CategoryMocksByFormatPage({ params: propParams }) {
     try {
       const data = await fetchApi('/mocks');
       const allMocks = data.mocks || [];
-      if (cat) {
-        const catMocks = allMocks.filter(
-          (m) =>
-            m.category.toLowerCase() === cat.name.toLowerCase() ||
-            m.category.toLowerCase().includes(cat.shortName.toLowerCase()) ||
-            cat.name.toLowerCase().includes(m.category.toLowerCase())
-        );
+      const resolvedCat = getCategoryBySlug(slug, allMocks);
+      if (resolvedCat) {
+        const catMocks = allMocks.filter((m) => mockMatchesCategory(m, resolvedCat));
         setMocks(catMocks);
       } else {
         setMocks(allMocks);

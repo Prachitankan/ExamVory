@@ -1,16 +1,17 @@
 {
-  "name": "freemockmaster-project",
+  "name": "study-nation-platform",
   "version": "1.0.0",
-  "description": "FreeMockMaster Clone - Indian Competitive Exam Mocks & Rank Predictor",
+  "description": "Study Nation - All Government Exam CBT Mock Tests & Rank Predictor",
   "scripts": {
     "dev:backend": "npm run dev --prefix backend",
     "dev:frontend": "npm run dev --prefix frontend",
     "start:backend": "npm start --prefix backend",
     "start:frontend": "npm start --prefix frontend",
+    "build:frontend": "npm run build --prefix frontend",
     "free:port": "npm run free:port --prefix backend",
     "install:all": "npm install --prefix backend && npm install --prefix frontend"
   },
-  "keywords": ["dsssb", "mock-test", "nextjs", "express", "celadon-ui"],
+  "keywords": ["study-nation", "ssc", "banking", "railways", "dsssb", "mock-test", "nextjs", "express"],
   "author": "",
   "license": "ISC"
 }
