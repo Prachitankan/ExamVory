@@ -25,7 +25,7 @@ import { ALL_EXAM_CATEGORIES } from '../../utils/categories';
 function LoginContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { user, login, register, resendVerification } = useAuth();
+  const { user, login, register, resendVerification, authTransition, beginAuthTransition } = useAuth();
 
   const initialTab = searchParams.get('tab') === 'register' ? 'register' : 'login';
   const [tab, setTab] = useState(initialTab); // 'login' | 'register'
@@ -53,16 +53,20 @@ function LoginContent() {
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
 
-  // Auto redirect if already logged in
+  // Auto redirect if already logged in (unless a transition is already underway)
   useEffect(() => {
-    if (user) {
-      if (user.role === 'admin') {
-        router.push('/admin');
-      } else {
-        router.push('/dashboard');
-      }
+    if (user && !authTransition) {
+      const targetPath = user.role === 'admin' ? '/admin' : '/dashboard';
+      beginAuthTransition({
+        mode: 'login',
+        targetPath,
+        message: targetPath === '/admin' ? 'Loading Admin Portal...' : 'Loading your dashboard...',
+        subMessage: 'Please wait while we prepare your workspace',
+        waitingForReady: true
+      });
+      router.replace(targetPath);
     }
-  }, [user, router]);
+  }, [user, authTransition, beginAuthTransition, router]);
 
   // Resend cooldown timer
   useEffect(() => {
@@ -81,16 +85,8 @@ function LoginContent() {
     setLoading(true);
 
     try {
-      const loggedUser = await login(identifier, password);
+      await login(identifier, password);
       setSuccessMsg('Authentication successful! Directing to your dashboard...');
-
-      setTimeout(() => {
-        if (loggedUser.role === 'admin') {
-          router.push('/admin');
-        } else {
-          router.push('/dashboard');
-        }
-      }, 500);
     } catch (err) {
       if (err.data?.requiresEmailVerification || err.message?.toLowerCase().includes('verified')) {
         setUnverifiedEmail(err.data?.email || identifier);
@@ -117,7 +113,14 @@ function LoginContent() {
         setResendCooldown(45);
       } else {
         setSuccessMsg('Registration successful! Redirecting...');
-        setTimeout(() => router.push('/dashboard'), 800);
+        beginAuthTransition({
+          mode: 'login',
+          targetPath: '/dashboard',
+          message: 'Loading your dashboard...',
+          subMessage: 'Please wait while we prepare your workspace',
+          waitingForReady: true
+        });
+        router.replace('/dashboard');
       }
     } catch (err) {
       setError(err.message || 'Registration failed. Please check your details.');
@@ -210,7 +213,7 @@ function LoginContent() {
             >
               <img
                 src="/logo.png"
-                alt="Study Nation Logo"
+                alt="Examvory Logo"
                 width={46}
                 height={46}
                 style={{ width: '100%', height: '100%', objectFit: 'cover' }}

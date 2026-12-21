@@ -35,10 +35,16 @@ import {
 } from 'lucide-react';
 import { fetchApi } from '../../../utils/api';
 import { useAuth } from '../../../context/AuthContext';
+import {
+  renderFormattedText,
+  stripOptionNumberPrefix,
+  isHindiDominantText,
+  isEnglishOnlyText
+} from '../../../utils/formatText';
 
 // Candidate Cartoon/CBT Avatar matching the authentic TCS iON reference images
 const CandidateAvatar = ({ name, avatar }) => (
-  <div style={{ position: 'relative', width: 64, height: 64, margin: '0 auto' }}>
+  <div style={{ position: 'relative', width: 64, height: 64, margin: '0 auto', overflow: 'hidden', borderRadius: 12 }}>
     {avatar && typeof avatar === 'string' && avatar.length > 2 ? (
       <img
         src={avatar}
@@ -46,7 +52,7 @@ const CandidateAvatar = ({ name, avatar }) => (
         style={{ width: '100%', height: '100%', borderRadius: 12, objectFit: 'cover', border: '2px solid #0072bc' }}
       />
     ) : (
-      <svg width="64" height="64" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg" style={{ borderRadius: 12 }}>
+      <svg width="100%" height="100%" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg" style={{ borderRadius: 12, display: 'block' }}>
         <rect width="100" height="100" rx="16" fill="#bbf7d0" />
         {/* Body / Green shirt */}
         <path d="M15 100C15 76 30 70 50 70C70 70 85 76 85 100H15Z" fill="#15803d" />
@@ -88,11 +94,9 @@ export default function TestSimulationPage() {
   const [instructionStep, setInstructionStep] = useState('instructions');
   const [declarationAgreed, setDeclarationAgreed] = useState(false);
 
-  // Palette View Toggle: Hide / Show Palette Handle
-  const [isPaletteHidden, setIsPaletteHidden] = useState(false);
-
-  // Fullscreen State
+  // Fullscreen Lock State (cannot exit until test is submitted)
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [fullscreenExitCount, setFullscreenExitCount] = useState(0);
 
   // Section Sequencing & Lock State (No Swapping Allowed)
   const [activeSectionIndex, setActiveSectionIndex] = useState(0);
@@ -140,10 +144,6 @@ export default function TestSimulationPage() {
       }
     };
 
-    const handleFullscreenChange = () => {
-      setIsFullscreen(Boolean(document.fullscreenElement));
-    };
-
     document.addEventListener('contextmenu', preventDefaultAction);
     document.addEventListener('copy', preventDefaultAction);
     document.addEventListener('cut', preventDefaultAction);
@@ -151,7 +151,6 @@ export default function TestSimulationPage() {
     document.addEventListener('selectstart', preventDefaultAction);
     document.addEventListener('dragstart', preventDefaultAction);
     document.addEventListener('keydown', handleKeyDown);
-    document.addEventListener('fullscreenchange', handleFullscreenChange);
 
     return () => {
       document.removeEventListener('contextmenu', preventDefaultAction);
@@ -161,31 +160,92 @@ export default function TestSimulationPage() {
       document.removeEventListener('selectstart', preventDefaultAction);
       document.removeEventListener('dragstart', preventDefaultAction);
       document.removeEventListener('keydown', handleKeyDown);
-      document.removeEventListener('fullscreenchange', handleFullscreenChange);
     };
   }, []);
 
   // Fullscreen Helper Functions
+  const getActiveFullscreenElement = () =>
+    document.fullscreenElement ||
+    document.webkitFullscreenElement ||
+    document.mozFullScreenElement ||
+    document.msFullscreenElement ||
+    null;
+
   const enterFullScreen = () => {
     const elem = document.documentElement;
     if (elem.requestFullscreen) {
       elem.requestFullscreen().catch(() => {});
     } else if (elem.webkitRequestFullscreen) {
       elem.webkitRequestFullscreen();
+    } else if (elem.mozRequestFullScreen) {
+      elem.mozRequestFullScreen();
     } else if (elem.msRequestFullscreen) {
       elem.msRequestFullscreen();
     }
   };
 
-  const toggleFullscreen = () => {
-    if (!document.fullscreenElement) {
-      enterFullScreen();
-    } else {
-      if (document.exitFullscreen) {
-        document.exitFullscreen().catch(() => {});
-      }
+  const exitFullScreen = () => {
+    if (!getActiveFullscreenElement()) return;
+    if (document.exitFullscreen) {
+      document.exitFullscreen().catch(() => {});
+    } else if (document.webkitExitFullscreen) {
+      document.webkitExitFullscreen();
+    } else if (document.mozCancelFullScreen) {
+      document.mozCancelFullScreen();
+    } else if (document.msExitFullscreen) {
+      document.msExitFullscreen();
     }
   };
+
+  // Enforce fullscreen while the exam is active; automatically exit once submitted
+  useEffect(() => {
+    const syncFullscreen = () => {
+      const active = Boolean(getActiveFullscreenElement());
+      setIsFullscreen(active);
+      if (instructionStep === 'exam' && !result && !active) {
+        setFullscreenExitCount((c) => c + 1);
+      }
+    };
+
+    const handleLockedKeyDown = (e) => {
+      if (instructionStep === 'exam' && !result && (e.key === 'Escape' || e.key === 'F11')) {
+        e.preventDefault();
+        e.stopPropagation();
+        return false;
+      }
+    };
+
+    const handleBeforeUnload = (e) => {
+      if (instructionStep === 'exam' && !result) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    };
+
+    setIsFullscreen(Boolean(getActiveFullscreenElement()));
+
+    document.addEventListener('fullscreenchange', syncFullscreen);
+    document.addEventListener('webkitfullscreenchange', syncFullscreen);
+    document.addEventListener('mozfullscreenchange', syncFullscreen);
+    document.addEventListener('MSFullscreenChange', syncFullscreen);
+    document.addEventListener('keydown', handleLockedKeyDown, true);
+    window.addEventListener('beforeunload', handleBeforeUnload);
+
+    return () => {
+      document.removeEventListener('fullscreenchange', syncFullscreen);
+      document.removeEventListener('webkitfullscreenchange', syncFullscreen);
+      document.removeEventListener('mozfullscreenchange', syncFullscreen);
+      document.removeEventListener('MSFullscreenChange', syncFullscreen);
+      document.removeEventListener('keydown', handleLockedKeyDown, true);
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+    };
+  }, [instructionStep, result]);
+
+  useEffect(() => {
+    if (result) {
+      exitFullScreen();
+    }
+  }, [result]);
 
   // Load mock and questions
   useEffect(() => {
@@ -472,6 +532,7 @@ export default function TestSimulationPage() {
 
       setResult(res);
       setIsTimerRunning(false);
+      exitFullScreen();
     } catch (err) {
       console.error('Failed to submit attempt:', err);
       alert('Error evaluating test. Please try again.');
@@ -565,8 +626,25 @@ export default function TestSimulationPage() {
   const totalMarksSum = sectionBreakdown.reduce((acc, curr) => acc + curr.marks, 0);
   const totalExamDuration = mock.durationMinutes || 120;
 
-  // Format Question Text and Options according to selected language
-  const qData = language === 'hi' && currentQ?.hi ? currentQ.hi : currentQ?.en || currentQ;
+  // Format Question Text and Options according to selected language (honestly detects single-language papers)
+  const enObj = currentQ?.en?.text ? currentQ.en : null;
+  const hiObj = currentQ?.hi?.text ? currentQ.hi : null;
+  const hasDistinctTranslation = Boolean(
+    enObj && hiObj && enObj.text.trim() !== hiObj.text.trim()
+  );
+  const qData = hasDistinctTranslation
+    ? (language === 'hi' ? hiObj : enObj)
+    : (language === 'hi' ? (hiObj || enObj || currentQ) : (enObj || hiObj || currentQ));
+  const displayQuestionText = qData?.text || currentQ?.en?.text || currentQ?.hi?.text || currentQ?.text || '';
+  const displayOptions = qData?.options || currentQ?.en?.options || currentQ?.hi?.options || currentQ?.options || [];
+  const isShowingHindiScript = isHindiDominantText(displayQuestionText);
+  const isShowingEnglishOnly = isEnglishOnlyText(displayQuestionText);
+  const missingRequestedLang =
+    !hasDistinctTranslation && language === 'en' && isShowingHindiScript
+      ? 'en'
+      : !hasDistinctTranslation && language === 'hi' && isShowingEnglishOnly
+      ? 'hi'
+      : null;
 
   // =========================================================================
   // VIEW: RESULT & SCORECARD VIEW
@@ -1347,27 +1425,24 @@ export default function TestSimulationPage() {
           })}
         </div>
 
-        {/* Top Right Candidate Profile */}
+        {/* Top Right Candidate Profile (Text Only - No Overlapping Avatar) */}
         <div
           style={{
             display: 'flex',
             alignItems: 'center',
-            gap: 8,
-            padding: '3px 10px',
+            padding: '5px 12px',
             background: '#ffffff',
             border: '1px solid #d1d5db',
             borderRadius: 6,
-            marginBottom: 6
+            marginBottom: 6,
+            flexShrink: 0
           }}
         >
-          <div style={{ width: 28, height: 28 }}>
-            <CandidateAvatar name={candidateDisplayName} avatar={user?.avatar} />
-          </div>
-          <div style={{ lineHeight: 1.1 }}>
-            <div style={{ fontWeight: 800, fontSize: '0.82rem', color: '#0072bc' }}>
+          <div style={{ lineHeight: 1.15 }}>
+            <div style={{ fontWeight: 800, fontSize: '0.82rem', color: '#0072bc', whiteSpace: 'nowrap' }}>
               {candidateDisplayName}
             </div>
-            <div style={{ fontSize: '0.64rem', color: '#94a3b8', fontWeight: 600 }}>@StudyNation</div>
+            <div style={{ fontSize: '0.64rem', color: '#94a3b8', fontWeight: 600 }}>@Examvory</div>
           </div>
         </div>
       </div>
@@ -1446,8 +1521,12 @@ export default function TestSimulationPage() {
                 cursor: 'pointer'
               }}
             >
-              <option value="en">English</option>
-              <option value="hi">Hindi</option>
+              <option value="en">
+                {!hasDistinctTranslation && isShowingHindiScript ? 'English (N/A — Hindi only)' : 'English'}
+              </option>
+              <option value="hi">
+                {!hasDistinctTranslation && isShowingEnglishOnly ? 'Hindi (N/A — English only)' : 'Hindi'}
+              </option>
             </select>
           </div>
 
@@ -1474,28 +1553,6 @@ export default function TestSimulationPage() {
               </span>
             </div>
           )}
-
-          {/* Fullscreen Toggle Button */}
-          <button
-            type="button"
-            onClick={toggleFullscreen}
-            style={{
-              background: '#f3f4f6',
-              border: '1px solid #cbd5e1',
-              borderRadius: 4,
-              padding: '3px 10px',
-              fontSize: '12px',
-              fontWeight: 600,
-              color: '#374151',
-              cursor: 'pointer',
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 4
-            }}
-            title={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
-          >
-            <span>{isFullscreen ? '⛷ Normal' : '⛶ Fullscreen'}</span>
-          </button>
         </div>
       </div>
 
@@ -1519,7 +1576,7 @@ export default function TestSimulationPage() {
               inset: 0,
               pointerEvents: 'none',
               opacity: 0.05,
-              backgroundImage: `url("data:image/svg+xml,%3Csvg width='320' height='160' xmlns='http://www.w3.org/2000/svg'%3E%3Ctext x='50%25' y='50%25' fill='%230072bc' font-size='16' font-weight='700' font-family='sans-serif' text-anchor='middle' transform='rotate(-25 160 80)'%3E%40StudyNation%3C/text%3E%3C/svg%3E")`,
+              backgroundImage: `url("data:image/svg+xml,%3Csvg width='320' height='160' xmlns='http://www.w3.org/2000/svg'%3E%3Ctext x='50%25' y='50%25' fill='%230072bc' font-size='16' font-weight='700' font-family='sans-serif' text-anchor='middle' transform='rotate(-25 160 80)'%3E%40Examvory%3C/text%3E%3C/svg%3E")`,
               backgroundRepeat: 'repeat',
               zIndex: 1
             }}
@@ -1527,8 +1584,34 @@ export default function TestSimulationPage() {
 
           {/* Question Statement Text */}
           <div style={{ position: 'relative', zIndex: 2, marginBottom: 20 }}>
+            {missingRequestedLang && (
+              <div
+                role="note"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  marginBottom: 12,
+                  padding: '5px 10px',
+                  borderRadius: 6,
+                  background: '#fffbeb',
+                  border: '1px solid #fcd34d',
+                  color: '#92400e',
+                  fontSize: '12px',
+                  fontWeight: 600
+                }}
+              >
+                <Info size={14} />
+                <span>
+                  {missingRequestedLang === 'en'
+                    ? 'English translation is not available in the source paper for this question — showing original Hindi text.'
+                    : 'Hindi translation is not available in the source paper for this question — showing original English text.'}
+                </span>
+              </div>
+            )}
+
             <div
-              className={language === 'hi' ? 'hindi-text' : ''}
+              className={isShowingHindiScript ? 'hindi-text' : ''}
               style={{
                 fontSize: '14.5px',
                 fontWeight: 500,
@@ -1537,16 +1620,17 @@ export default function TestSimulationPage() {
                 whiteSpace: 'pre-line'
               }}
             >
-              {qData?.text || currentQ?.en?.text}
+              {renderFormattedText(displayQuestionText)}
             </div>
           </div>
 
-          {/* Options: Clean Inline Radio Items (Matching Image 1) */}
+          {/* Options: Clean Inline Radio Items (No Option Numbers) */}
           <div style={{ position: 'relative', zIndex: 2, display: 'grid', gap: 14, margin: '14px 0 28px', maxWidth: 800 }}>
-            {(qData?.options || currentQ?.en?.options)?.map((optText, optIdx) => {
+            {displayOptions.map((optText, optIdx) => {
               const isSelected = answers[currentQ.id] === optIdx;
               const sol = result?.detailedSolutions?.find((s) => s.id === currentQ.id);
               const isCorrect = (sol?.correctOptionIndex ?? currentQ.correctOptionIndex) === optIdx;
+              const cleanedOpt = stripOptionNumberPrefix(optText);
 
               return (
                 <div
@@ -1589,13 +1673,10 @@ export default function TestSimulationPage() {
                     )}
                   </div>
 
-                  {/* Option number in vibrant blue, then option text */}
+                  {/* Option text only (no leading 1., 2., 3., 4.) */}
                   <div style={{ fontSize: '14.5px', color: '#1f2937', lineHeight: 1.5 }}>
-                    <span style={{ color: '#0072bc', fontWeight: 700, marginRight: 6 }}>
-                      {optIdx + 1}.
-                    </span>
-                    <span className={language === 'hi' ? 'hindi-text' : ''}>
-                      {optText}
+                    <span className={isHindiDominantText(cleanedOpt) ? 'hindi-text' : ''}>
+                      {renderFormattedText(cleanedOpt)}
                     </span>
 
                     {/* Result badge if reviewing */}
@@ -1653,16 +1734,17 @@ export default function TestSimulationPage() {
                 <Zap size={15} />
                 Answer Key Explanation:
               </strong>
-              <p style={{ margin: 0, fontSize: '13.5px', color: '#14532d', lineHeight: 1.6 }}>
+              <p style={{ margin: 0, fontSize: '13.5px', color: '#14532d', lineHeight: 1.6, whiteSpace: 'pre-line' }}>
                 {(() => {
                   const sol = result?.detailedSolutions?.find((s) => s.id === currentQ.id);
-                  return (
+                  const expText =
                     (language === 'hi' ? sol?.hi?.explanation : sol?.en?.explanation) ||
                     sol?.explanation ||
                     qData?.explanation ||
                     currentQ?.en?.explanation ||
-                    'No detailed explanation provided for this question.'
-                  );
+                    currentQ?.hi?.explanation ||
+                    'No detailed explanation provided for this question.';
+                  return renderFormattedText(expText);
                 })()}
               </p>
             </div>
@@ -1761,74 +1843,21 @@ export default function TestSimulationPage() {
               >
                 Save & Next
               </button>
-
-              {!result && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (isLastSection) {
-                      setShowFinalSubmitModal(true);
-                    } else {
-                      setShowSectionSubmitModal(true);
-                    }
-                  }}
-                  style={{
-                    background: '#009fe3',
-                    border: 'none',
-                    color: '#ffffff',
-                    padding: '6px 18px',
-                    fontSize: '13px',
-                    fontWeight: 700,
-                    borderRadius: 4,
-                    cursor: 'pointer'
-                  }}
-                >
-                  {isLastSection ? 'Submit Test' : 'Submit Section'}
-                </button>
-              )}
             </div>
           </div>
         </div>
 
-        {/* Vertical Hide / Show Palette Handle matching Image 1 & 2 */}
+        {/* Right Sidebar: Question Palette (Always Visible) */}
         <div
-          className="cbt-palette-toggle-bar"
-          onClick={() => setIsPaletteHidden(!isPaletteHidden)}
-          title={isPaletteHidden ? 'Show Question Palette' : 'Hide Question Palette'}
           style={{
-            width: 24,
-            background: '#1e293b',
-            color: '#ffffff',
+            width: 320,
+            borderLeft: '1px solid #cbd5e1',
+            background: '#ffffff',
             display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            cursor: 'pointer',
-            writingMode: 'vertical-rl',
-            textOrientation: 'mixed',
-            transform: 'rotate(180deg)',
-            fontSize: '11px',
-            fontWeight: 700,
-            letterSpacing: '0.04em',
-            padding: '16px 0',
-            userSelect: 'none',
+            flexDirection: 'column',
             flexShrink: 0
           }}
         >
-          {isPaletteHidden ? 'Show Palette ▶' : 'Hide Palette ▼'}
-        </div>
-
-        {/* Right Sidebar: Question Palette (Collapsible) */}
-        {!isPaletteHidden && (
-          <div
-            style={{
-              width: 320,
-              borderLeft: '1px solid #cbd5e1',
-              background: '#ffffff',
-              display: 'flex',
-              flexDirection: 'column',
-              flexShrink: 0
-            }}
-          >
             {/* Status Summary Chips Matrix (TCS iON authentic) */}
             <div style={{ padding: '12px 14px', borderBottom: '1px solid #e2e8f0', background: '#f8fafc' }}>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, fontSize: '0.78rem' }}>
@@ -1991,8 +2020,107 @@ export default function TestSimulationPage() {
               </div>
             )}
           </div>
-        )}
       </div>
+
+      {/* Fullscreen Enforcement Blocking Overlay (Active Test Only) */}
+      {!result && instructionStep === 'exam' && !isFullscreen && (
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="fullscreen-lock-title"
+          aria-describedby="fullscreen-lock-desc"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 10050,
+            background: 'rgba(15, 23, 42, 0.96)',
+            backdropFilter: 'blur(8px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 20
+          }}
+        >
+          <div
+            style={{
+              maxWidth: 460,
+              width: '100%',
+              background: '#ffffff',
+              borderRadius: 14,
+              padding: '28px 26px',
+              textAlign: 'center',
+              border: '1px solid #cbd5e1',
+              boxShadow: '0 24px 60px rgba(0, 0, 0, 0.45)'
+            }}
+          >
+            <div
+              style={{
+                width: 56,
+                height: 56,
+                borderRadius: '50%',
+                background: '#fee2e2',
+                border: '1px solid #fca5a5',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                marginBottom: 16
+              }}
+            >
+              <Maximize2 size={26} color="#dc2626" />
+            </div>
+
+            <h2
+              id="fullscreen-lock-title"
+              style={{ margin: '0 0 8px', fontSize: '1.35rem', fontWeight: 800, color: '#0f172a' }}
+            >
+              Fullscreen Mode Required
+            </h2>
+
+            <p
+              id="fullscreen-lock-desc"
+              style={{ margin: '0 0 18px', fontSize: '0.9rem', color: '#475569', lineHeight: 1.6 }}
+            >
+              You cannot exit fullscreen until you submit this mock test. The window will return to normal mode automatically after submission.
+            </p>
+
+            {fullscreenExitCount > 0 && (
+              <div
+                style={{
+                  marginBottom: 18,
+                  padding: '8px 12px',
+                  borderRadius: 8,
+                  background: '#fffbeb',
+                  border: '1px solid #fcd34d',
+                  color: '#92400e',
+                  fontSize: '0.8rem',
+                  fontWeight: 700
+                }}
+              >
+                Fullscreen exit detected ({fullscreenExitCount} {fullscreenExitCount === 1 ? 'time' : 'times'}).
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={enterFullScreen}
+              autoFocus
+              style={{
+                width: '100%',
+                padding: '11px 18px',
+                borderRadius: 8,
+                border: 'none',
+                background: '#0072bc',
+                color: '#ffffff',
+                fontSize: '0.94rem',
+                fontWeight: 800,
+                cursor: 'pointer'
+              }}
+            >
+              Resume Fullscreen
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Confirmation Modal: Submit Section */}
       {showSectionSubmitModal && (

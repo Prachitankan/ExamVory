@@ -43,7 +43,7 @@ import { DSSSB_EXAM_CATEGORIES } from '../../utils/categories';
 
 export default function AdminDashboardPage() {
   const router = useRouter();
-  const { user, isAdmin, token, loading: authLoading } = useAuth();
+  const { user, isAdmin, token, loading: authLoading, authTransition, completeAuthTransition } = useAuth();
 
   // Tabs: 'users' | 'submissions'
   const [activeTab, setActiveTab] = useState('users');
@@ -83,15 +83,21 @@ export default function AdminDashboardPage() {
     targetExam: ''
   });
 
+  const isLoggingOut = authTransition?.mode === 'logout';
+
   useEffect(() => {
-    if (!authLoading && !user) {
-      router.push('/login');
-      return;
+    if (!authLoading && !user && !isLoggingOut) {
+      router.replace('/login');
     }
+  }, [user, authLoading, isLoggingOut, router]);
+
+  useEffect(() => {
     if (user && user.role === 'admin') {
       loadAdminData();
+    } else if (user && user.role !== 'admin') {
+      completeAuthTransition();
     }
-  }, [user, authLoading, router]);
+  }, [user?.id, user?.role, completeAuthTransition]);
 
   const loadAdminData = async () => {
     setLoading(true);
@@ -112,6 +118,7 @@ export default function AdminDashboardPage() {
       setMsg({ text: 'Failed to load admin data: ' + err.message, type: 'error' });
     } finally {
       setLoading(false);
+      completeAuthTransition();
     }
   };
 
@@ -189,7 +196,7 @@ export default function AdminDashboardPage() {
     setActionLoading(true);
     setMsg({ text: '', type: '' });
     try {
-      const savedToken = localStorage.getItem('studynation_token');
+      const savedToken = localStorage.getItem('examvory_token');
       const apiBase = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api';
       const res = await fetch(`${apiBase}/admin/users/export/csv`, {
         headers: {
@@ -341,7 +348,7 @@ export default function AdminDashboardPage() {
                   }}
                 >
                   <ShieldCheck size={13} color="#9333ea" />
-                  Study Nation Admin Portal
+                  Examvory Admin Portal
                 </span>
 
                 <span

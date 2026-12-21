@@ -87,7 +87,7 @@ app.get('/api/security/compliance', (req, res) => {
 // Root route
 app.get('/', (req, res) => {
   res.json({
-    name: 'Study Nation API',
+    name: 'Examvory API',
     status: 'operational',
     description: 'REST API for All Government Exam CBT Mock Tests & Analytics'
   });
@@ -116,7 +116,7 @@ const MAX_RETRIES = 3;
 function startServer(port) {
   currentServer = app.listen(port, () => {
     console.log(`===============================================`);
-    console.log(`🚀 Study Nation Backend running on http://localhost:${port}`);
+    console.log(`🚀 Examvory Backend running on http://localhost:${port}`);
     console.log(`📡 Health Check: http://localhost:${port}/api/health`);
     console.log(`🛡️  Security Compliance: http://localhost:${port}/api/security/compliance`);
     console.log(`🎯 Mock Tests Catalog: http://localhost:${port}/api/mocks`);
@@ -131,14 +131,18 @@ function startServer(port) {
         setTimeout(() => {
           startServer(port);
         }, 1000);
-      } else {
+      } else if (!isProduction()) {
         const nextPort = port + 1;
         console.log(`\n⚠️  Port ${port} is in use. Auto-switching to port ${nextPort}...`);
         retryCount = 0;
         startServer(nextPort);
+      } else {
+        console.error(`FATAL: Port ${port} is unavailable in production; exiting.`);
+        process.exit(1);
       }
     } else {
-      console.error('Server startup error:', err);
+      console.error('Server startup error:', redactSensitiveText(err?.message || 'Unknown server error'));
+      if (isProduction()) process.exit(1);
     }
   });
 }
@@ -150,7 +154,7 @@ async function cleanupAndExit() {
     }
     await closeDB();
   } catch (err) {
-    console.error('Error during shutdown:', err);
+    console.error('Error during shutdown:', redactSensitiveText(err?.message || ''));
   } finally {
     process.exit(0);
   }
@@ -175,7 +179,12 @@ async function init() {
     await connectDB();
     await db.seedInitialData();
   } catch (err) {
-    console.warn('Initial DB setup notice:', redactSensitiveText(err?.message || ''));
+    const safeMsg = redactSensitiveText(err?.message || '');
+    if (isProduction()) {
+      console.error('❌ [Server] Production startup aborted due to database connection failure:', safeMsg);
+      process.exit(1);
+    }
+    console.warn('Initial DB setup notice:', safeMsg);
   }
   startServer(DEFAULT_PORT);
 }

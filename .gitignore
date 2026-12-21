@@ -1,5 +1,5 @@
 # ==============================================================================
-# Study Nation - Root .gitignore
+# Examvory - Root .gitignore
 # Prevents secrets, node_modules, build artifacts, and OS temp files from leaking to GitHub
 # ==============================================================================
 

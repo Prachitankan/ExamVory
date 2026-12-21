@@ -25,7 +25,9 @@ import {
   Eye,
   PauseCircle,
   CheckSquare,
-  Square
+  Square,
+  Plus,
+  Edit3
 } from 'lucide-react';
 import { useAuth } from '../../../context/AuthContext';
 import { fetchApi } from '../../../utils/api';
@@ -36,10 +38,11 @@ import {
   BANKING_EXAM_CATEGORIES
 } from '../../../utils/categories';
 import MockReviewModal from '../../../components/MockReviewModal';
+import ExamPatternModal from '../../../components/ExamPatternModal';
 
 export default function AdminMockHandlePage() {
   const router = useRouter();
-  const { user, loading: authLoading } = useAuth();
+  const { user, loading: authLoading, authTransition } = useAuth();
 
   // Mode & Tabs: 'pyp' | 'practice' | 'pendingReview' | 'published' | 'questionBank' | 'patterns'
   const [activeTab, setActiveTab] = useState('pyp');
@@ -68,6 +71,10 @@ export default function AdminMockHandlePage() {
 
   // Exam Patterns States
   const [examPatterns, setExamPatterns] = useState([]);
+  const [showPatternModal, setShowPatternModal] = useState(false);
+  const [editingPattern, setEditingPattern] = useState(null); // null = add new
+  const [confirmDeletePattern, setConfirmDeletePattern] = useState(null); // { id, name }
+  const [isDeletingPattern, setIsDeletingPattern] = useState(false);
 
   // Question Bank States
   const [bankQuestions, setBankQuestions] = useState([]);
@@ -107,17 +114,21 @@ export default function AdminMockHandlePage() {
   const [optPracticeFull, setOptPracticeFull] = useState(true);
   const [optPracticeSectional, setOptPracticeSectional] = useState(true);
 
+  const isLoggingOut = authTransition?.mode === 'logout';
+
   useEffect(() => {
-    if (!authLoading && !user) {
-      router.push('/login');
-      return;
+    if (!authLoading && !user && !isLoggingOut) {
+      router.replace('/login');
     }
+  }, [user, authLoading, isLoggingOut, router]);
+
+  useEffect(() => {
     if (user && user.role === 'admin') {
       loadMocksData();
       loadExamPatterns();
       loadQuestionBank();
     }
-  }, [user, authLoading, router]);
+  }, [user?.id, user?.role]);
 
   // Keep practice target sub-category synced when main exam group changes
   useEffect(() => {
@@ -162,6 +173,59 @@ export default function AdminMockHandlePage() {
       }
     } catch (err) {
       console.error('Failed to load patterns:', err);
+    }
+  };
+
+  const handleSaveExamPattern = async (payload, isEditing) => {
+    const res = isEditing
+      ? await fetchApi(`/admin/exam-patterns/${encodeURIComponent(payload.id)}`, {
+          method: 'PATCH',
+          body: JSON.stringify(payload)
+        })
+      : await fetchApi('/admin/exam-patterns', {
+          method: 'POST',
+          body: JSON.stringify(payload)
+        });
+
+    if (res && res.success) {
+      const syncInfo =
+        res.syncedMocksCount > 0
+          ? ` Synced ${res.syncedMocksCount} matching mock(s).`
+          : '';
+      setMsg({
+        text: `${isEditing ? 'Updated' : 'Created'} exam pattern "${res.pattern?.name}".${syncInfo}`,
+        type: 'success'
+      });
+      setShowPatternModal(false);
+      setEditingPattern(null);
+      await loadExamPatterns();
+      await loadMocksData();
+    } else {
+      throw new Error(res?.error || 'Could not save exam pattern.');
+    }
+  };
+
+  const handleDeleteExamPattern = async () => {
+    if (!confirmDeletePattern) return;
+    setIsDeletingPattern(true);
+    try {
+      const res = await fetchApi(
+        `/admin/exam-patterns/${encodeURIComponent(confirmDeletePattern.id)}`,
+        { method: 'DELETE' }
+      );
+      setMsg({
+        text: res?.message || `Deleted exam pattern "${confirmDeletePattern.name}".`,
+        type: 'success'
+      });
+      setConfirmDeletePattern(null);
+      await loadExamPatterns();
+    } catch (err) {
+      setMsg({
+        text: err.message || 'Failed to delete exam pattern.',
+        type: 'error'
+      });
+    } finally {
+      setIsDeletingPattern(false);
     }
   };
 
@@ -1686,70 +1750,281 @@ export default function AdminMockHandlePage() {
         {/* TAB 6: EXAM PATTERNS & RULES                              */}
         {/* ========================================================= */}
         {activeTab === 'patterns' && (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 18 }}>
-            {examPatterns.map((pat) => {
-              const isSectional = pat.timerType === 'SECTIONAL' || pat.rules?.sectionalTimer;
-              return (
-                <div
-                  key={pat.id}
-                  className="clay-card"
-                  style={{
-                    padding: 22,
-                    borderRadius: 16,
-                    background: '#ffffff',
-                    border: '1px solid var(--border-subtle)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    justifyContent: 'space-between'
+          <div style={{ display: 'grid', gap: 18 }}>
+            {/* Header Toolbar */}
+            <div
+              className="clay-card"
+              style={{
+                padding: '16px 20px',
+                borderRadius: 14,
+                background: '#ffffff',
+                border: '1px solid var(--border-subtle)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: 12
+              }}
+            >
+              <div>
+                <h2 style={{ margin: '0 0 2px', fontSize: '1.1rem', fontWeight: 800, color: '#0f172a' }}>
+                  Manage Exam Patterns ({examPatterns.length})
+                </h2>
+                <p style={{ margin: 0, fontSize: '0.82rem', color: '#64748b' }}>
+                  Configure both Full-Length and Sectional rules per exam. Updates sync to exam cards and mock details.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingPattern(null);
+                  setShowPatternModal(true);
+                }}
+                className="btn btn-primary"
+                style={{ fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: 6 }}
+              >
+                <Plus size={16} />
+                <span>Add New Exam Pattern</span>
+              </button>
+            </div>
+
+            {examPatterns.length === 0 ? (
+              <div
+                className="clay-card"
+                style={{
+                  padding: '44px 20px',
+                  textAlign: 'center',
+                  background: '#ffffff',
+                  border: '1px solid var(--border-subtle)',
+                  borderRadius: 16
+                }}
+              >
+                <h3 style={{ margin: '0 0 8px', color: '#0f172a' }}>No Exam Patterns Configured</h3>
+                <p style={{ margin: '0 0 16px', fontSize: '0.86rem', color: '#64748b' }}>
+                  Create an exam pattern to define Full-Length and Sectional mock test structures.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingPattern(null);
+                    setShowPatternModal(true);
                   }}
+                  className="btn btn-primary btn-sm"
+                  style={{ fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 6 }}
                 >
-                  <div>
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
-                      <span
-                        style={{
-                          padding: '3px 8px',
-                          borderRadius: 6,
-                          fontSize: '0.72rem',
-                          fontWeight: 800,
-                          background: pat.examType === 'SSC' ? 'rgba(79, 70, 229, 0.1)' : pat.examType === 'BANKING' ? 'rgba(2, 132, 199, 0.1)' : 'rgba(124, 58, 237, 0.1)',
-                          color: pat.examType === 'SSC' ? '#4f46e5' : pat.examType === 'BANKING' ? '#0284c7' : '#7c3aed'
-                        }}
-                      >
-                        {pat.examType} Official Pattern
-                      </span>
-                      <span style={{ fontSize: '0.74rem', color: '#64748b', fontWeight: 700 }}>
-                        {isSectional ? `Sectional Timer (${pat.rules?.sectionalDurationMinutes || 15}m)` : `Collective (${pat.durationMinutes}m)`}
-                      </span>
-                    </div>
+                  <Plus size={15} /> Add New Exam Pattern
+                </button>
+              </div>
+            ) : (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: 18 }}>
+                {examPatterns.map((pat) => {
+                  const isSectionalTimer = pat.timerType === 'SECTIONAL' || pat.rules?.sectionalTimer;
+                  const sp = pat.sectionalPattern || {};
+                  const secDur = sp.durationMinutes || pat.rules?.sectionalDurationMinutes || 20;
+                  const secQs = sp.questionsPerTest || pat.sections?.[0]?.questionCount || 25;
+                  const secSubs = sp.subsections || pat.rules?.subsectionsPerSubject || 1;
+                  const secCorrect = sp.correctMarks ?? pat.correctMarks ?? 1;
+                  const secNeg = sp.negativeMarking ?? pat.negativeMarking ?? 0.25;
 
-                    <h3 style={{ fontSize: '1.05rem', fontWeight: 800, color: '#0f172a', margin: '0 0 10px 0' }}>{pat.name}</h3>
-
-                    <div style={{ display: 'flex', gap: 12, fontSize: '0.78rem', color: '#475569', marginBottom: 14 }}>
-                      <div><strong>Total Qs:</strong> {pat.totalQuestions}</div>
-                      <div><strong>Total Marks:</strong> {pat.totalMarks}</div>
-                      <div><strong>Marking:</strong> +{pat.correctMarks || 1} / -{pat.negativeMarking}</div>
-                    </div>
-
-                    <div style={{ fontSize: '0.78rem', color: '#0f172a', fontWeight: 700, marginBottom: 6 }}>Sections Taxonomy:</div>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                      {pat.sections?.map((sec, idx) => (
-                        <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.76rem', color: '#64748b', background: '#f8fafc', padding: '5px 8px', borderRadius: 6 }}>
-                          <span>{sec.name}</span>
-                          <strong>{sec.questionCount} Qs {sec.durationMinutes ? `(${sec.durationMinutes}m)` : ''}</strong>
+                  return (
+                    <div
+                      key={pat.id}
+                      className="clay-card"
+                      style={{
+                        padding: 22,
+                        borderRadius: 16,
+                        background: '#ffffff',
+                        border: '1px solid var(--border-subtle)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        justifyContent: 'space-between'
+                      }}
+                    >
+                      <div>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10, gap: 8 }}>
+                          <span
+                            style={{
+                              padding: '3px 8px',
+                              borderRadius: 6,
+                              fontSize: '0.72rem',
+                              fontWeight: 800,
+                              background:
+                                pat.examType === 'SSC'
+                                  ? 'rgba(79, 70, 229, 0.1)'
+                                  : pat.examType === 'BANKING'
+                                  ? 'rgba(2, 132, 199, 0.1)'
+                                  : 'rgba(124, 58, 237, 0.1)',
+                              color:
+                                pat.examType === 'SSC'
+                                  ? '#4f46e5'
+                                  : pat.examType === 'BANKING'
+                                  ? '#0284c7'
+                                  : '#7c3aed'
+                            }}
+                          >
+                            {pat.examType} Official Pattern
+                          </span>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingPattern(pat);
+                                setShowPatternModal(true);
+                              }}
+                              title="Edit Exam Pattern"
+                              aria-label={`Edit ${pat.name}`}
+                              style={{
+                                padding: '4px 9px',
+                                borderRadius: 6,
+                                border: '1px solid #cbd5e1',
+                                background: '#f8fafc',
+                                color: '#334155',
+                                fontSize: '0.74rem',
+                                fontWeight: 700,
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 4,
+                                cursor: 'pointer'
+                              }}
+                            >
+                              <Edit3 size={12} /> Edit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeletePattern({ id: pat.id, name: pat.name })}
+                              title="Delete Exam Pattern"
+                              aria-label={`Delete ${pat.name}`}
+                              style={{
+                                padding: '4px 9px',
+                                borderRadius: 6,
+                                border: '1px solid #fecaca',
+                                background: '#fef2f2',
+                                color: '#dc2626',
+                                fontSize: '0.74rem',
+                                fontWeight: 700,
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 4,
+                                cursor: 'pointer'
+                              }}
+                            >
+                              <Trash2 size={12} /> Delete
+                            </button>
+                          </div>
                         </div>
-                      ))}
-                    </div>
-                  </div>
 
-                  <div style={{ marginTop: 18, paddingTop: 12, borderTop: '1px solid var(--border-subtle)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span style={{ fontSize: '0.74rem', color: '#059669', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4 }}>
-                      <Lock size={12} /> Strict Sequential (No Switch)
-                    </span>
-                    <span style={{ fontSize: '0.74rem', color: '#64748b' }}>ID: {pat.id}</span>
-                  </div>
-                </div>
-              );
-            })}
+                        <h3 style={{ fontSize: '1.05rem', fontWeight: 800, color: '#0f172a', margin: '0 0 10px 0' }}>
+                          {pat.name}
+                        </h3>
+
+                        {/* Full-Length Summary */}
+                        <div
+                          style={{
+                            padding: '10px 12px',
+                            borderRadius: 10,
+                            background: 'rgba(79, 70, 229, 0.05)',
+                            border: '1px solid rgba(79, 70, 229, 0.16)',
+                            marginBottom: 8,
+                            fontSize: '0.76rem',
+                            color: '#334155'
+                          }}
+                        >
+                          <div style={{ fontWeight: 800, color: '#4f46e5', marginBottom: 4 }}>
+                            Full-Length • {isSectionalTimer ? `Sectional Timer (${pat.rules?.sectionalDurationMinutes || 15}m)` : `Collective (${pat.durationMinutes}m)`}
+                          </div>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+                            <span><strong>Qs:</strong> {pat.totalQuestions}</span>
+                            <span><strong>Marks:</strong> {pat.totalMarks}</span>
+                            <span><strong>Marking:</strong> +{pat.correctMarks || 1} / -{pat.negativeMarking}</span>
+                            <span><strong>Switch:</strong> {pat.rules?.noSectionSwitch !== false ? 'Locked' : 'Free'}</span>
+                          </div>
+                        </div>
+
+                        {/* Sectional Summary */}
+                        <div
+                          style={{
+                            padding: '10px 12px',
+                            borderRadius: 10,
+                            background: 'rgba(2, 132, 199, 0.05)',
+                            border: '1px solid rgba(2, 132, 199, 0.18)',
+                            marginBottom: 12,
+                            fontSize: '0.76rem',
+                            color: '#334155'
+                          }}
+                        >
+                          <div style={{ fontWeight: 800, color: '#0284c7', marginBottom: 4 }}>
+                            Sectional • {sp.timerType === 'SECTIONAL' ? 'Timed Parts' : 'Collective'} ({secDur}m)
+                          </div>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+                            <span><strong>Qs/Test:</strong> {secQs}</span>
+                            <span><strong>Parts:</strong> {secSubs}</span>
+                            <span><strong>Marking:</strong> +{secCorrect} / -{secNeg}</span>
+                            <span><strong>Switch:</strong> {sp.noSectionSwitch !== false ? 'Locked' : 'Free'}</span>
+                          </div>
+                        </div>
+
+                        {Array.isArray(pat.targetCategories) && pat.targetCategories.length > 0 && (
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: 12 }}>
+                            {pat.targetCategories.slice(0, 3).map((cat) => (
+                              <span
+                                key={cat}
+                                style={{
+                                  fontSize: '0.68rem',
+                                  fontWeight: 700,
+                                  padding: '2px 7px',
+                                  borderRadius: 999,
+                                  background: '#f1f5f9',
+                                  color: '#475569'
+                                }}
+                              >
+                                {cat}
+                              </span>
+                            ))}
+                            {pat.targetCategories.length > 3 && (
+                              <span style={{ fontSize: '0.68rem', color: '#64748b', fontWeight: 700, alignSelf: 'center' }}>
+                                +{pat.targetCategories.length - 3} more
+                              </span>
+                            )}
+                          </div>
+                        )}
+
+                        <div style={{ fontSize: '0.78rem', color: '#0f172a', fontWeight: 700, marginBottom: 6 }}>
+                          Sections Taxonomy:
+                        </div>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                          {pat.sections?.map((sec, idx) => (
+                            <div
+                              key={idx}
+                              style={{
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                fontSize: '0.76rem',
+                                color: '#64748b',
+                                background: '#f8fafc',
+                                padding: '5px 8px',
+                                borderRadius: 6
+                              }}
+                            >
+                              <span>{sec.name}</span>
+                              <strong>
+                                {sec.questionCount} Qs {sec.durationMinutes ? `(${sec.durationMinutes}m)` : ''}{sec.subsections > 1 ? ` • ${sec.subsections} parts` : ''}
+                              </strong>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div style={{ marginTop: 18, paddingTop: 12, borderTop: '1px solid var(--border-subtle)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <span style={{ fontSize: '0.74rem', color: pat.rules?.noSectionSwitch !== false ? '#059669' : '#0284c7', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4 }}>
+                          <Lock size={12} /> {pat.rules?.noSectionSwitch !== false ? 'Strict Sequential (No Switch)' : 'Section Switch Allowed'}
+                        </span>
+                        <span style={{ fontSize: '0.72rem', color: '#64748b' }}>ID: {pat.id}</span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -2351,6 +2626,78 @@ export default function AdminMockHandlePage() {
             loadMocksData();
           }}
         />
+      )}
+
+      {/* ========================================================= */}
+      {/* ADD / EDIT EXAM PATTERN MODAL                             */}
+      {/* ========================================================= */}
+      {showPatternModal && (
+        <ExamPatternModal
+          initialPattern={editingPattern}
+          onClose={() => {
+            setShowPatternModal(false);
+            setEditingPattern(null);
+          }}
+          onSave={handleSaveExamPattern}
+        />
+      )}
+
+      {/* ========================================================= */}
+      {/* CONFIRM DELETE EXAM PATTERN MODAL                         */}
+      {/* ========================================================= */}
+      {confirmDeletePattern && (
+        <div
+          className="modal-overlay"
+          onClick={() => !isDeletingPattern && setConfirmDeletePattern(null)}
+          style={{ zIndex: 10000 }}
+        >
+          <div
+            className="modal-content"
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              maxWidth: 460,
+              background: '#ffffff',
+              borderRadius: 16,
+              padding: 24,
+              border: '1px solid #fecaca'
+            }}
+          >
+            <h3 style={{ margin: '0 0 8px', fontSize: '1.15rem', fontWeight: 800, color: '#991b1b' }}>
+              Delete Exam Pattern?
+            </h3>
+            <p style={{ margin: '0 0 20px', fontSize: '0.88rem', color: '#475569', lineHeight: 1.55 }}>
+              Are you sure you want to permanently delete <strong>"{confirmDeletePattern.name}"</strong>? Existing mocks already created will not be deleted.
+            </p>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+              <button
+                type="button"
+                onClick={() => setConfirmDeletePattern(null)}
+                disabled={isDeletingPattern}
+                className="btn btn-soft btn-sm"
+                style={{ fontWeight: 700 }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleDeleteExamPattern}
+                disabled={isDeletingPattern}
+                className="btn btn-primary btn-sm"
+                style={{
+                  background: '#dc2626',
+                  borderColor: '#dc2626',
+                  fontWeight: 800,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6
+                }}
+              >
+                <Trash2 size={14} />
+                <span>{isDeletingPattern ? 'Deleting...' : 'Delete Pattern'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

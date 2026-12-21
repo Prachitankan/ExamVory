@@ -26,6 +26,12 @@ import {
 } from 'lucide-react';
 import { getCategoryBySlug, mockMatchesCategory } from '../../../../utils/categories';
 import { fetchApi } from '../../../../utils/api';
+import { notifyNoMock } from '../../../../components/NoMockToast';
+import {
+  resolvePatternForCategory,
+  getPatternSummary,
+  formatDurationLabel
+} from '../../../../utils/patterns';
 
 export default function CategoryMocksByFormatPage({ params: propParams }) {
   const hookParams = useParams();
@@ -36,30 +42,38 @@ export default function CategoryMocksByFormatPage({ params: propParams }) {
   // Normalize type: 'full' -> 'FULL', 'sectional' -> 'SECTIONAL'
   const activeType = rawType === 'sectional' ? 'SECTIONAL' : 'FULL';
 
-  // Synchronous category resolution for SSR & client
-  const category = useMemo(() => getCategoryBySlug(slug), [slug]);
+  const [allMocks, setAllMocks] = useState([]);
+  const [examPatterns, setExamPatterns] = useState([]);
+  const category = useMemo(() => getCategoryBySlug(slug, allMocks), [slug, allMocks]);
+  const patternSummary = useMemo(
+    () => getPatternSummary(resolvePatternForCategory(category, examPatterns), category),
+    [category, examPatterns]
+  );
 
   const [mocks, setMocks] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
 
   useEffect(() => {
-    if (category) {
-      loadMocks(category);
-    }
-  }, [category]);
+    loadMocks();
+  }, [slug]);
 
-  const loadMocks = async (cat) => {
+  const loadMocks = async () => {
     setLoading(true);
     try {
-      const data = await fetchApi('/mocks');
-      const allMocks = data.mocks || [];
-      const resolvedCat = getCategoryBySlug(slug, allMocks);
+      const [data, patternsData] = await Promise.all([
+        fetchApi('/mocks'),
+        fetchApi('/exam-patterns').catch(() => ({ patterns: [] }))
+      ]);
+      const loadedMocks = data.mocks || [];
+      setAllMocks(loadedMocks);
+      setExamPatterns(patternsData.patterns || []);
+      const resolvedCat = getCategoryBySlug(slug, loadedMocks);
       if (resolvedCat) {
-        const catMocks = allMocks.filter((m) => mockMatchesCategory(m, resolvedCat));
+        const catMocks = loadedMocks.filter((m) => mockMatchesCategory(m, resolvedCat));
         setMocks(catMocks);
       } else {
-        setMocks(allMocks);
+        setMocks(loadedMocks);
       }
     } catch (err) {
       console.error('Failed to load mocks:', err);
@@ -96,7 +110,7 @@ export default function CategoryMocksByFormatPage({ params: propParams }) {
         <div className="clay-card" style={{ maxWidth: 600, margin: '0 auto', textAlign: 'center', padding: 40 }}>
           <h2 style={{ fontSize: '1.6rem', color: '#fff', marginBottom: 14 }}>Exam Category Not Found</h2>
           <p style={{ color: 'var(--text-muted)', marginBottom: 24 }}>
-            The requested DSSSB exam category "{slug}" could not be found.
+            The requested exam category "{slug}" could not be found.
           </p>
           <Link href="/" className="btn btn-primary" style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
             <ArrowLeft size={16} />
@@ -148,7 +162,9 @@ export default function CategoryMocksByFormatPage({ params: propParams }) {
               </Link>
               <span>/</span>
               <span style={{ color: isFull ? '#4f46e5' : '#0284c7', fontWeight: 700 }}>
-                {isFull ? 'Full-Length Mocks (2 Hours)' : 'Sectional Mocks (24 Min)'}
+                {isFull
+                  ? `Full-Length Mocks (${formatDurationLabel(patternSummary.fullDurationMinutes)})`
+                  : `Sectional Mocks (${formatDurationLabel(patternSummary.sectionalDurationMinutes)})`}
               </span>
             </div>
 
@@ -209,7 +225,9 @@ export default function CategoryMocksByFormatPage({ params: propParams }) {
                   }}
                 >
                   {isFull ? <Timer size={13} /> : <Zap size={13} />}
-                  {isFull ? '120 Min • 5 Sections • Strict Lock' : '24 Min • 20+20 Qs • Strict Lock'}
+                  {isFull
+                    ? `${patternSummary.fullDurationMinutes} Min • ${patternSummary.fullSectionsCount} Sections • ${patternSummary.fullNoSectionSwitch ? 'Strict Lock' : 'Switchable'}`
+                    : `${patternSummary.sectionalDurationMinutes} Min • ${patternSummary.sectionalPartLabel} • ${patternSummary.sectionalNoSectionSwitch ? 'Strict Lock' : 'Switchable'}`}
                 </span>
                 <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 600 }}>
                   {category.department}
@@ -230,8 +248,8 @@ export default function CategoryMocksByFormatPage({ params: propParams }) {
 
               <p style={{ fontSize: '0.86rem', color: 'var(--text-muted)', margin: 0, lineHeight: 1.5 }}>
                 {isFull
-                  ? 'All authentic 2-Hour previous year shift papers with genuine negative marking (-0.25) and TCS iON section locks.'
-                  : 'All 24-minute speed & accuracy sectional drills with strict 2-part sequencing (Part 1 -> Part 2).'}
+                  ? `All ${formatDurationLabel(patternSummary.fullDurationMinutes)} full-length papers with +${patternSummary.fullCorrectMarks} / -${patternSummary.fullNegativeMarks} marking and ${patternSummary.fullNoSectionSwitch ? 'strict section locks' : 'free section switching'}.`
+                  : `All ${patternSummary.sectionalDurationMinutes}-minute speed & accuracy sectional drills (${patternSummary.sectionalPartLabel}, +${patternSummary.sectionalCorrectMarks} / -${patternSummary.sectionalNegativeMarks} marking).`}
               </p>
             </div>
 
@@ -287,53 +305,99 @@ export default function CategoryMocksByFormatPage({ params: propParams }) {
           >
             {/* Format Toggle Buttons */}
             <div style={{ display: 'flex', gap: 10 }}>
-              <Link
-                href={`/category/${category.slug}/full`}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 8,
-                  padding: '10px 18px',
-                  borderRadius: 12,
-                  fontSize: '0.88rem',
-                  fontWeight: 700,
-                  textDecoration: 'none',
-                  transition: 'all 0.18s ease',
-                  background: isFull
-                    ? '#4f46e5'
-                    : '#f1f5f9',
-                  border: isFull ? '1px solid #4338ca' : '1px solid var(--border-subtle)',
-                  color: isFull ? '#ffffff' : 'var(--text-muted)',
-                  boxShadow: isFull ? '0 4px 12px rgba(79, 70, 229, 0.25)' : 'none'
-                }}
-              >
-                <Timer size={16} color={isFull ? '#ffffff' : 'var(--text-muted)'} />
-                <span>Full-Length Mocks ({fullCount})</span>
-              </Link>
+              {fullCount > 0 || isFull ? (
+                <Link
+                  href={`/category/${category.slug}/full`}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    padding: '10px 18px',
+                    borderRadius: 12,
+                    fontSize: '0.88rem',
+                    fontWeight: 700,
+                    textDecoration: 'none',
+                    transition: 'all 0.18s ease',
+                    background: isFull ? '#4f46e5' : '#f1f5f9',
+                    border: isFull ? '1px solid #4338ca' : '1px solid var(--border-subtle)',
+                    color: isFull ? '#ffffff' : 'var(--text-muted)',
+                    boxShadow: isFull ? '0 4px 12px rgba(79, 70, 229, 0.25)' : 'none'
+                  }}
+                >
+                  <Timer size={16} color={isFull ? '#ffffff' : 'var(--text-muted)'} />
+                  <span>Full-Length Mocks ({fullCount})</span>
+                </Link>
+              ) : (
+                <button
+                  type="button"
+                  aria-disabled="true"
+                  onClick={(e) => notifyNoMock(`${category.shortName} (Full-Length Mocks)`, e.currentTarget)}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    padding: '10px 18px',
+                    borderRadius: 12,
+                    fontSize: '0.88rem',
+                    fontWeight: 700,
+                    background: '#f1f5f9',
+                    border: '1px solid #cbd5e1',
+                    color: '#94a3b8',
+                    cursor: 'not-allowed',
+                    opacity: 0.72
+                  }}
+                >
+                  <Lock size={15} color="#94a3b8" />
+                  <span>Full-Length Mocks (0)</span>
+                </button>
+              )}
 
-              <Link
-                href={`/category/${category.slug}/sectional`}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 8,
-                  padding: '10px 18px',
-                  borderRadius: 12,
-                  fontSize: '0.88rem',
-                  fontWeight: 700,
-                  textDecoration: 'none',
-                  transition: 'all 0.18s ease',
-                  background: !isFull
-                    ? '#0284c7'
-                    : '#f1f5f9',
-                  border: !isFull ? '1px solid #0369a1' : '1px solid var(--border-subtle)',
-                  color: !isFull ? '#ffffff' : 'var(--text-muted)',
-                  boxShadow: !isFull ? '0 4px 12px rgba(2, 132, 199, 0.25)' : 'none'
-                }}
-              >
-                <Zap size={16} color={!isFull ? '#ffffff' : 'var(--text-muted)'} />
-                <span>Sectional Mocks ({sectionalCount})</span>
-              </Link>
+              {sectionalCount > 0 || !isFull ? (
+                <Link
+                  href={`/category/${category.slug}/sectional`}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    padding: '10px 18px',
+                    borderRadius: 12,
+                    fontSize: '0.88rem',
+                    fontWeight: 700,
+                    textDecoration: 'none',
+                    transition: 'all 0.18s ease',
+                    background: !isFull ? '#0284c7' : '#f1f5f9',
+                    border: !isFull ? '1px solid #0369a1' : '1px solid var(--border-subtle)',
+                    color: !isFull ? '#ffffff' : 'var(--text-muted)',
+                    boxShadow: !isFull ? '0 4px 12px rgba(2, 132, 199, 0.25)' : 'none'
+                  }}
+                >
+                  <Zap size={16} color={!isFull ? '#ffffff' : 'var(--text-muted)'} />
+                  <span>Sectional Mocks ({sectionalCount})</span>
+                </Link>
+              ) : (
+                <button
+                  type="button"
+                  aria-disabled="true"
+                  onClick={(e) => notifyNoMock(`${category.shortName} (Sectional Mocks)`, e.currentTarget)}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    padding: '10px 18px',
+                    borderRadius: 12,
+                    fontSize: '0.88rem',
+                    fontWeight: 700,
+                    background: '#f1f5f9',
+                    border: '1px solid #cbd5e1',
+                    color: '#94a3b8',
+                    cursor: 'not-allowed',
+                    opacity: 0.72
+                  }}
+                >
+                  <Lock size={15} color="#94a3b8" />
+                  <span>Sectional Mocks (0)</span>
+                </button>
+              )}
             </div>
 
             {/* In-Category Search Box */}
@@ -410,12 +474,16 @@ export default function CategoryMocksByFormatPage({ params: propParams }) {
                   <button onClick={() => setSearchQuery('')} className="btn btn-soft btn-sm">
                     Clear Search Query
                   </button>
-                ) : (
+                ) : (isFull ? sectionalCount : fullCount) > 0 ? (
                   <Link
                     href={`/category/${category.slug}/${isFull ? 'sectional' : 'full'}`}
                     className="btn btn-primary btn-sm"
                   >
                     Switch to {isFull ? 'Sectional Mocks' : 'Full-Length Mocks'}
+                  </Link>
+                ) : (
+                  <Link href="/" className="btn btn-primary btn-sm">
+                    Browse Available Exam Categories
                   </Link>
                 )}
               </div>
@@ -430,6 +498,25 @@ export default function CategoryMocksByFormatPage({ params: propParams }) {
             >
               {filteredMocks.map((mock) => {
                 const isSectional = mock.mockType === 'SECTIONAL';
+                const mockDuration =
+                  mock.durationMinutes ||
+                  (isSectional ? patternSummary.sectionalDurationMinutes : patternSummary.fullDurationMinutes);
+                const mockCorrect =
+                  mock.markingScheme?.correct !== undefined
+                    ? mock.markingScheme.correct
+                    : isSectional
+                    ? patternSummary.sectionalCorrectMarks
+                    : patternSummary.fullCorrectMarks;
+                const mockIncorrect =
+                  mock.markingScheme?.incorrect !== undefined
+                    ? mock.markingScheme.incorrect
+                    : -(isSectional ? patternSummary.sectionalNegativeMarks : patternSummary.fullNegativeMarks);
+                const mockNoSwitch =
+                  mock.rules?.noSectionSwitch !== undefined
+                    ? mock.rules.noSectionSwitch !== false
+                    : isSectional
+                    ? patternSummary.sectionalNoSectionSwitch
+                    : patternSummary.fullNoSectionSwitch;
                 return (
                   <div
                     key={mock.id}
@@ -488,7 +575,9 @@ export default function CategoryMocksByFormatPage({ params: propParams }) {
                           }}
                         >
                           {isSectional ? <Zap size={12} /> : <Timer size={12} />}
-                          {isSectional ? 'Sectional (24m • 20+20)' : 'Full-Length (120m)'}
+                          {isSectional
+                            ? `Sectional (${mockDuration}m • ${mock.totalQuestions || patternSummary.sectionalQuestionsPerTest} Qs)`
+                            : `Full-Length (${mockDuration}m)`}
                         </span>
 
                         <span
@@ -569,16 +658,20 @@ export default function CategoryMocksByFormatPage({ params: propParams }) {
                         <div>
                           <span style={{ color: 'var(--text-dim)' }}>Duration:</span>{' '}
                           <strong style={{ color: isSectional ? '#0284c7' : '#4f46e5' }}>
-                            {mock.durationMinutes} Mins
+                            {mockDuration} Mins
                           </strong>
                         </div>
                         <div>
-                          <span style={{ color: 'var(--text-dim)' }}>Neg. Mark:</span>{' '}
-                          <strong style={{ color: '#e11d48' }}>-0.25</strong>
+                          <span style={{ color: 'var(--text-dim)' }}>Marking:</span>{' '}
+                          <strong style={{ color: '#e11d48' }}>
+                            +{mockCorrect} / {mockIncorrect}
+                          </strong>
                         </div>
                         <div>
                           <span style={{ color: 'var(--text-dim)' }}>Sectioning:</span>{' '}
-                          <strong style={{ color: '#d97706' }}>Strict Lock</strong>
+                          <strong style={{ color: mockNoSwitch ? '#d97706' : '#059669' }}>
+                            {mockNoSwitch ? 'Strict Lock' : 'Switchable'}
+                          </strong>
                         </div>
                       </div>
                     </div>

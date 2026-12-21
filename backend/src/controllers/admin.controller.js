@@ -820,7 +820,7 @@ export const confirmMockGeneration = async (req, res) => {
 
       for (const sec of pattern.sections || []) {
         const secPool = remainingPool.filter(q => q.subject === sec.subject);
-        const reqCount = sec.questionCount;
+        const reqCount = Math.max(1, Number(pattern.sectionalPattern?.questionsPerTest || sec.questionCount || 25));
         const possibleSec = Math.floor(secPool.length / reqCount);
 
         if (possibleSec > 0) {
@@ -1415,8 +1415,142 @@ export const deleteQuestionFromBank = async (req, res) => {
   }
 };
 
+function toSafeNumber(val, fallback, min = 0) {
+  const n = Number(val);
+  if (!Number.isFinite(n) || n < min) return fallback;
+  return n;
+}
+
+function normalizeExamPatternPayload(body = {}, existing = null) {
+  const name = String(body.name ?? existing?.name ?? '').trim();
+  const examType = String(body.examType ?? existing?.examType ?? '').trim().toUpperCase();
+
+  if (!name) throw new Error('Pattern name is required.');
+  if (!examType) throw new Error('Exam type / code is required.');
+
+  const rawTargetCats = Array.isArray(body.targetCategories)
+    ? body.targetCategories
+    : typeof body.targetCategories === 'string'
+    ? body.targetCategories.split(',')
+    : existing?.targetCategories || [];
+
+  const targetCategories = Array.from(
+    new Set(rawTargetCats.map(c => String(c || '').trim()).filter(Boolean))
+  );
+
+  const rawSections = Array.isArray(body.sections) ? body.sections : existing?.sections || [];
+  const sections = rawSections
+    .map((sec) => {
+      const secName = String(sec?.name || sec?.subject || '').trim();
+      const secSubj = String(sec?.subject || sec?.name || '').trim();
+      const qCount = Math.round(toSafeNumber(sec?.questionCount, 0, 0));
+      if (!secName || qCount < 1) return null;
+      return {
+        name: secName,
+        subject: secSubj,
+        questionCount: qCount,
+        durationMinutes: Math.round(toSafeNumber(sec?.durationMinutes, 0, 0)),
+        subsections: Math.max(1, Math.round(toSafeNumber(sec?.subsections, 1, 1)))
+      };
+    })
+    .filter(Boolean);
+
+  if (sections.length === 0) {
+    throw new Error('At least one section with at least 1 question is required.');
+  }
+
+  const timerType = body.timerType === 'SECTIONAL' ? 'SECTIONAL' : body.timerType === 'COLLECTIVE' ? 'COLLECTIVE' : (existing?.timerType || 'COLLECTIVE');
+  const isSectionalTimer = timerType === 'SECTIONAL' || Boolean(body.rules?.sectionalTimer);
+  const fullDurationMinutes = Math.max(1, Math.round(toSafeNumber(body.durationMinutes, existing?.durationMinutes ?? 120, 1)));
+  const sumQuestions = sections.reduce((acc, s) => acc + s.questionCount, 0);
+  const correctMarks = toSafeNumber(body.correctMarks, existing?.correctMarks ?? 1, 0.01);
+  const negativeMarking = Math.abs(toSafeNumber(body.negativeMarking, existing?.negativeMarking ?? 0.25, 0));
+  const totalQuestions = Math.max(1, sumQuestions);
+  const totalMarks = Number((totalQuestions * correctMarks).toFixed(2));
+  const subsectionsPerSubject = Math.max(
+    1,
+    Math.round(toSafeNumber(body.rules?.subsectionsPerSubject, existing?.rules?.subsectionsPerSubject ?? 1, 1))
+  );
+  const sectionalDurationMinutes = isSectionalTimer
+    ? Math.max(
+        1,
+        Math.round(
+          toSafeNumber(
+            body.rules?.sectionalDurationMinutes,
+            sections[0]?.durationMinutes || Math.round(fullDurationMinutes / sections.length),
+            1
+          )
+        )
+      )
+    : 0;
+
+  const rawSecPat = body.sectionalPattern || existing?.sectionalPattern || {};
+  const secTimerType =
+    rawSecPat.timerType === 'SECTIONAL'
+      ? 'SECTIONAL'
+      : rawSecPat.timerType === 'COLLECTIVE'
+      ? 'COLLECTIVE'
+      : isSectionalTimer
+      ? 'SECTIONAL'
+      : 'COLLECTIVE';
+  const secDuration = Math.max(
+    1,
+    Math.round(
+      toSafeNumber(
+        rawSecPat.durationMinutes,
+        isSectionalTimer ? sectionalDurationMinutes : Math.round(fullDurationMinutes / sections.length),
+        1
+      )
+    )
+  );
+  const secQuestionsPerTest = Math.max(
+    1,
+    Math.round(toSafeNumber(rawSecPat.questionsPerTest, sections[0]?.questionCount || 25, 1))
+  );
+  const secSubsections = Math.max(
+    1,
+    Math.round(toSafeNumber(rawSecPat.subsections, subsectionsPerSubject, 1))
+  );
+  const secCorrectMarks = toSafeNumber(rawSecPat.correctMarks, correctMarks, 0.01);
+  const secNegativeMarking = Math.abs(toSafeNumber(rawSecPat.negativeMarking, negativeMarking, 0));
+  const secNoSwitch =
+    rawSecPat.noSectionSwitch !== undefined
+      ? Boolean(rawSecPat.noSectionSwitch)
+      : body.rules?.noSectionSwitch !== false;
+
+  return {
+    id: existing?.id || (body.id ? String(body.id).trim() : undefined),
+    name,
+    examType,
+    targetCategories,
+    timerType,
+    durationMinutes: fullDurationMinutes,
+    totalQuestions,
+    totalMarks,
+    correctMarks,
+    negativeMarking,
+    rules: {
+      noSectionSwitch: body.rules?.noSectionSwitch !== undefined ? Boolean(body.rules.noSectionSwitch) : true,
+      sectionalTimer: isSectionalTimer,
+      sectionalDurationMinutes,
+      subsectionsPerSubject
+    },
+    sectionalPattern: {
+      timerType: secTimerType,
+      durationMinutes: secDuration,
+      questionsPerTest: secQuestionsPerTest,
+      subsections: secSubsections,
+      correctMarks: secCorrectMarks,
+      negativeMarking: secNegativeMarking,
+      noSectionSwitch: secNoSwitch
+    },
+    sections,
+    isDefault: existing ? Boolean(existing.isDefault) : Boolean(body.isDefault)
+  };
+}
+
 /**
- * 5. GET /api/admin/exam-patterns
+ * 5. GET /api/admin/exam-patterns (and public GET /api/exam-patterns)
  * Fetch all available exam patterns
  */
 export const getExamPatterns = async (req, res) => {
@@ -1430,14 +1564,85 @@ export const getExamPatterns = async (req, res) => {
 
 /**
  * 6. POST /api/admin/exam-patterns
- * Create or update an exam pattern
+ * Create or update an exam pattern (with both Full + Sectional settings)
  */
 export const saveExamPattern = async (req, res) => {
   try {
-    const pattern = await db.saveExamPattern(req.body);
-    return res.json({ success: true, pattern });
+    const existing = req.body?.id ? await db.getExamPatternById(req.body.id) : null;
+    const normalized = normalizeExamPatternPayload(req.body, existing);
+    const pattern = await db.saveExamPattern(normalized);
+
+    let syncedMocksCount = 0;
+    if (req.body?.syncExistingMocks) {
+      syncedMocksCount = await db.syncMocksWithPattern(pattern, existing);
+    }
+
+    return res.status(existing ? 200 : 201).json({
+      success: true,
+      pattern,
+      syncedMocksCount
+    });
   } catch (err) {
+    if (/required|At least one section/i.test(err?.message || '')) {
+      return res.status(400).json({ error: err.message, referenceId: req.id });
+    }
     return sendServerError(res, 'Failed to save exam pattern', err);
+  }
+};
+
+/**
+ * 6b. PATCH / PUT /api/admin/exam-patterns/:id
+ * Update an existing exam pattern and optionally sync matching mocks
+ */
+export const updateExamPattern = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const existing = await db.getExamPatternById(id);
+    if (!existing) {
+      return res.status(404).json({ error: 'Exam pattern not found.' });
+    }
+
+    const normalized = normalizeExamPatternPayload({ ...req.body, id: existing.id }, existing);
+    const pattern = await db.saveExamPattern(normalized);
+
+    let syncedMocksCount = 0;
+    if (req.body?.syncExistingMocks) {
+      syncedMocksCount = await db.syncMocksWithPattern(pattern, existing);
+    }
+
+    return res.json({
+      success: true,
+      pattern,
+      syncedMocksCount
+    });
+  } catch (err) {
+    if (/required|At least one section/i.test(err?.message || '')) {
+      return res.status(400).json({ error: err.message, referenceId: req.id });
+    }
+    return sendServerError(res, 'Failed to update exam pattern', err);
+  }
+};
+
+/**
+ * 6c. DELETE /api/admin/exam-patterns/:id
+ * Delete a particular exam pattern
+ */
+export const deleteExamPattern = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const existing = await db.getExamPatternById(id);
+    if (!existing) {
+      return res.status(404).json({ error: 'Exam pattern not found.' });
+    }
+
+    await db.deleteExamPattern(existing.id);
+    return res.json({
+      success: true,
+      deletedId: existing.id,
+      message: `Exam pattern "${existing.name}" deleted.`
+    });
+  } catch (err) {
+    return sendServerError(res, 'Failed to delete exam pattern', err);
   }
 };
 

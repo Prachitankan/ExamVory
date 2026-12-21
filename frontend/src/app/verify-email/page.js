@@ -18,7 +18,7 @@ import { useAuth } from '../../context/AuthContext';
 function VerifyEmailContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { verifyEmail, resendVerification, user } = useAuth();
+  const { verifyEmail, resendVerification, beginAuthTransition } = useAuth();
 
   const token = searchParams.get('token');
   const emailParam = searchParams.get('email') || '';
@@ -71,11 +71,15 @@ function VerifyEmailContent() {
     if (status !== 'success') return;
 
     if (redirectCountdown <= 0) {
-      if (verifiedUser?.role === 'admin') {
-        router.push('/admin');
-      } else {
-        router.push('/dashboard');
-      }
+      const targetPath = verifiedUser?.role === 'admin' ? '/admin' : '/dashboard';
+      beginAuthTransition({
+        mode: 'login',
+        targetPath,
+        message: targetPath === '/admin' ? 'Loading Admin Portal...' : 'Loading your dashboard...',
+        subMessage: 'Please wait while we prepare your workspace',
+        waitingForReady: true
+      });
+      router.replace(targetPath);
       return;
     }
 
@@ -84,7 +88,7 @@ function VerifyEmailContent() {
     }, 1000);
 
     return () => clearTimeout(timer);
-  }, [status, redirectCountdown, verifiedUser, router]);
+  }, [status, redirectCountdown, verifiedUser, beginAuthTransition, router]);
 
   const handleResend = async (e) => {
     e?.preventDefault();
@@ -182,7 +186,7 @@ function VerifyEmailContent() {
             >
               <img
                 src="/logo.png"
-                alt="Study Nation Logo"
+                alt="Examvory Logo"
                 width={52}
                 height={52}
                 style={{ width: '100%', height: '100%', objectFit: 'cover' }}
@@ -214,7 +218,7 @@ function VerifyEmailContent() {
               Verifying Your Account
             </h1>
             <p style={{ color: 'var(--text-muted)', fontSize: '0.92rem', lineHeight: 1.5, margin: '0 0 24px 0' }}>
-              Validating your cryptographic authentication token with Study Nation security server...
+              Validating your cryptographic authentication token with Examvory security server...
             </p>
           </div>
         )}

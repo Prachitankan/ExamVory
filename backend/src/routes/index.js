@@ -1,6 +1,6 @@
 import { Router } from 'express';
-import mongoose from 'mongoose';
 import multer from 'multer';
+import { isMongoConnected } from '../config/db.js';
 import * as authController from '../controllers/auth.controller.js';
 import * as dashboardController from '../controllers/dashboard.controller.js';
 import * as adminController from '../controllers/admin.controller.js';
@@ -21,9 +21,11 @@ const upload = multer({
 // 1. Health & Service Status
 // ==========================================
 router.get('/health', (req, res) => {
-  res.json({
-    status: 'ok',
-    service: 'Study Nation API',
+  const ready = isMongoConnected();
+  return res.status(ready ? 200 : 503).json({
+    status: ready ? 'ok' : 'degraded',
+    ready,
+    service: 'Examvory API',
     timestamp: new Date().toISOString()
   });
 });
@@ -81,8 +83,12 @@ router.patch('/admin/question-bank/:id', authenticateUser, requireAdmin, adminCo
 router.delete('/admin/question-bank/:id', authenticateUser, requireAdmin, adminController.deleteQuestionFromBank);
 
 // Exam Patterns & Test Generator Endpoints
+router.get('/exam-patterns', adminController.getExamPatterns);
 router.get('/admin/exam-patterns', authenticateUser, requireAdmin, adminController.getExamPatterns);
 router.post('/admin/exam-patterns', authenticateUser, requireAdmin, adminController.saveExamPattern);
+router.patch('/admin/exam-patterns/:id', authenticateUser, requireAdmin, adminController.updateExamPattern);
+router.put('/admin/exam-patterns/:id', authenticateUser, requireAdmin, adminController.updateExamPattern);
+router.delete('/admin/exam-patterns/:id', authenticateUser, requireAdmin, adminController.deleteExamPattern);
 router.post('/admin/generate-tests/check-readiness', authenticateUser, requireAdmin, adminController.checkTestGenerationReadiness);
 router.post('/admin/generate-tests', authenticateUser, requireAdmin, adminController.generateTestsFromBankEndpoint);
 

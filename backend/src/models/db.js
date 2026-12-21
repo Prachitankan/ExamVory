@@ -1,6 +1,8 @@
 import crypto from 'crypto';
 import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
+import { isMongoConnected } from '../config/db.js';
+import { maskEmail, redactSensitiveText } from '../config/security.js';
 import { UserModel } from './User.model.js';
 import { PendingRegistrationModel } from './PendingRegistration.model.js';
 import { AttemptModel } from './Attempt.model.js';
@@ -46,6 +48,15 @@ export const DEFAULT_EXAM_PATTERNS = [
       sectionalDurationMinutes: 0,
       subsectionsPerSubject: 2
     },
+    sectionalPattern: {
+      timerType: 'COLLECTIVE',
+      durationMinutes: 24,
+      questionsPerTest: 40,
+      subsections: 2,
+      correctMarks: 1,
+      negativeMarking: 0.25,
+      noSectionSwitch: true
+    },
     sections: [
       { name: 'General Awareness', subject: 'General Awareness', questionCount: 40, durationMinutes: 0, subsections: 2 },
       { name: 'General Intelligence and Reasoning Ability', subject: 'General Intelligence and Reasoning Ability', questionCount: 40, durationMinutes: 0, subsections: 2 },
@@ -78,6 +89,15 @@ export const DEFAULT_EXAM_PATTERNS = [
       sectionalDurationMinutes: 15,
       subsectionsPerSubject: 1
     },
+    sectionalPattern: {
+      timerType: 'SECTIONAL',
+      durationMinutes: 15,
+      questionsPerTest: 25,
+      subsections: 1,
+      correctMarks: 2,
+      negativeMarking: 0.50,
+      noSectionSwitch: true
+    },
     sections: [
       { name: 'General Intelligence & Reasoning', subject: 'General Intelligence and Reasoning Ability', questionCount: 25, durationMinutes: 15, subsections: 1 },
       { name: 'Quantitative Aptitude', subject: 'Arithmetical and Numerical Ability', questionCount: 25, durationMinutes: 15, subsections: 1 },
@@ -107,6 +127,15 @@ export const DEFAULT_EXAM_PATTERNS = [
       sectionalTimer: true,
       sectionalDurationMinutes: 20,
       subsectionsPerSubject: 1
+    },
+    sectionalPattern: {
+      timerType: 'SECTIONAL',
+      durationMinutes: 20,
+      questionsPerTest: 35,
+      subsections: 1,
+      correctMarks: 1,
+      negativeMarking: 0.25,
+      noSectionSwitch: true
     },
     sections: [
       { name: 'Quantitative Aptitude', subject: 'Arithmetical and Numerical Ability', questionCount: 35, durationMinutes: 20, subsections: 1 },
@@ -138,7 +167,12 @@ class MongoDataStore {
    */
   async seedInitialData() {
     try {
-      console.log('[MongoDataStore] Checking MongoDB collections for initialization...');
+      if (!isMongoConnected()) {
+        console.warn('[MongoDataStore] Skipping initialization: database not connected.');
+        return;
+      }
+
+      console.log('[MongoDataStore] Checking database collections for initialization...');
 
       // 1. Optional Admin bootstrap strictly from environment variables (never hardcoded)
       const adminCount = await UserModel.countDocuments({ role: 'admin' });
@@ -151,13 +185,13 @@ class MongoDataStore {
             { email: envAdminEmail },
             {
               $setOnInsert: {
-                id: 'usr_admin_1',
-                name: 'Study Nation Admin',
+                id: `usr_${crypto.randomUUID()}`,
+                name: 'Examvory Admin',
                 email: envAdminEmail,
                 passwordHash,
                 role: 'admin',
                 targetExam: 'All Government Exams',
-                avatar: 'SN',
+                avatar: 'EX',
                 status: 'active',
                 isEmailVerified: true,
                 isMobileVerified: true
@@ -165,26 +199,29 @@ class MongoDataStore {
             },
             { upsert: true, returnDocument: 'after' }
           );
-          console.log(`[MongoDataStore] Provisioned admin account from environment for ${envAdminEmail}`);
+          console.log(`[MongoDataStore] Provisioned admin account from environment for ${maskEmail(envAdminEmail)}`);
         } else {
           console.warn('[MongoDataStore] No admin user found in DB. Set ADMIN_EMAIL & ADMIN_PASSWORD or run admin provisioning.');
         }
       }
 
-      // 2. Sync Official Exam Patterns into ExamPatternModel
-      console.log('[MongoDataStore] Syncing official exam patterns (DSSSB, SSC, Banking)...');
-      for (const p of DEFAULT_EXAM_PATTERNS) {
-        await ExamPatternModel.findOneAndUpdate(
-          { id: p.id },
-          { $set: p },
-          { upsert: true }
-        );
+      // 2. Seed default Exam Patterns only when collection is empty (never overwrite admin edits/deletions)
+      const patternCount = await ExamPatternModel.countDocuments();
+      if (patternCount === 0) {
+        console.log('[MongoDataStore] Seeding initial official exam patterns (DSSSB, SSC, Banking)...');
+        for (const p of DEFAULT_EXAM_PATTERNS) {
+          await ExamPatternModel.findOneAndUpdate(
+            { id: p.id },
+            { $setOnInsert: p },
+            { upsert: true }
+          );
+        }
       }
 
       this.isSeeded = true;
-      console.log('✅ [MongoDataStore] MongoDB collections verified successfully.');
+      console.log('✅ [MongoDataStore] Database collections verified successfully.');
     } catch (err) {
-      console.error('[MongoDataStore] Error during MongoDB initialization:', err);
+      console.error('[MongoDataStore] Error during database initialization:', redactSensitiveText(err?.message || ''));
     }
   }
 
@@ -261,7 +298,7 @@ class MongoDataStore {
       id: userData.id || `usr_${crypto.randomUUID()}`,
       name: userData.name,
       email: userData.email.toLowerCase().trim(),
-      mobile: normalizeMobile(userData.mobile),
+      mobile: normalizeMobile(userData.mobile) || undefined,
       passwordHash: userData.passwordHash,
       role: userData.role || 'candidate',
       targetExam: userData.targetExam || 'Assistant Section Officer (ASO)',
@@ -329,7 +366,7 @@ class MongoDataStore {
       mobile: doc.mobile || '',
       role: doc.role || 'candidate',
       targetExam: doc.targetExam || 'All Government Exams',
-      avatar: doc.avatar || 'SN',
+      avatar: doc.avatar || 'EX',
       status: doc.status || 'active',
       isEmailVerified: Boolean(doc.isEmailVerified),
       isMobileVerified: Boolean(doc.isMobileVerified),
@@ -1181,16 +1218,66 @@ class MongoDataStore {
   }
 
   // --- Exam Patterns ---
+  normalizePatternDoc(doc) {
+    if (!doc) return null;
+    const sections = Array.isArray(doc.sections) ? doc.sections : [];
+    const firstSec = sections[0];
+    const isSecTimer = doc.timerType === 'SECTIONAL' || Boolean(doc.rules?.sectionalTimer);
+    const derivedSecDuration =
+      doc.sectionalPattern?.durationMinutes ||
+      doc.rules?.sectionalDurationMinutes ||
+      (firstSec?.durationMinutes > 0 ? firstSec.durationMinutes : 0) ||
+      (sections.length > 0 ? Math.max(1, Math.round((doc.durationMinutes || 60) / sections.length)) : 20);
+    const derivedSecQs =
+      doc.sectionalPattern?.questionsPerTest ||
+      firstSec?.questionCount ||
+      25;
+    const derivedSecSubs =
+      doc.sectionalPattern?.subsections ||
+      firstSec?.subsections ||
+      doc.rules?.subsectionsPerSubject ||
+      1;
+
+    return {
+      ...doc,
+      id: doc.id || String(doc._id),
+      rules: {
+        noSectionSwitch: doc.rules?.noSectionSwitch !== false,
+        sectionalTimer: Boolean(doc.rules?.sectionalTimer ?? (doc.timerType === 'SECTIONAL')),
+        sectionalDurationMinutes: Number(doc.rules?.sectionalDurationMinutes || 0),
+        subsectionsPerSubject: Math.max(1, Number(doc.rules?.subsectionsPerSubject || 1))
+      },
+      sectionalPattern: {
+        timerType: doc.sectionalPattern?.timerType || (isSecTimer ? 'SECTIONAL' : 'COLLECTIVE'),
+        durationMinutes: Math.max(1, Number(derivedSecDuration)),
+        questionsPerTest: Math.max(1, Number(derivedSecQs)),
+        subsections: Math.max(1, Number(derivedSecSubs)),
+        correctMarks:
+          doc.sectionalPattern?.correctMarks !== undefined
+            ? Number(doc.sectionalPattern.correctMarks)
+            : Number(doc.correctMarks ?? 1),
+        negativeMarking:
+          doc.sectionalPattern?.negativeMarking !== undefined
+            ? Math.abs(Number(doc.sectionalPattern.negativeMarking))
+            : Math.abs(Number(doc.negativeMarking ?? 0.25)),
+        noSectionSwitch:
+          doc.sectionalPattern?.noSectionSwitch !== undefined
+            ? Boolean(doc.sectionalPattern.noSectionSwitch)
+            : doc.rules?.noSectionSwitch !== false
+      }
+    };
+  }
+
   async getExamPatterns({ examType } = {}) {
     const query = {};
     if (examType && examType !== 'ALL') query.examType = examType;
     const docs = await ExamPatternModel.find(query).sort({ isDefault: -1, createdAt: 1 }).lean();
-    return docs.map(d => ({ ...d, id: d.id || String(d._id) }));
+    return docs.map(d => this.normalizePatternDoc(d));
   }
 
   async getExamPatternById(id) {
     const doc = await ExamPatternModel.findOne(buildIdFilter(id)).lean();
-    return doc ? { ...doc, id: doc.id || String(doc._id) } : null;
+    return this.normalizePatternDoc(doc);
   }
 
   async saveExamPattern(patternData) {
@@ -1200,7 +1287,110 @@ class MongoDataStore {
       { $set: { ...patternData, id } },
       { upsert: true, returnDocument: 'after' }
     ).lean();
-    return { ...doc, id: doc.id || String(doc._id) };
+    return this.normalizePatternDoc(doc);
+  }
+
+  async deleteExamPattern(id) {
+    const result = await ExamPatternModel.deleteOne(buildIdFilter(id));
+    return { deletedCount: result.deletedCount || 0 };
+  }
+
+  async syncMocksWithPattern(pattern, previousPattern = null) {
+    if (!pattern) return 0;
+    const escapeRegex = (s) => String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const examTypes = new Set(
+      [pattern.examType, previousPattern?.examType]
+        .filter(Boolean)
+        .map(v => String(v).trim().toUpperCase())
+        .filter(v => v !== 'OTHER')
+    );
+    const categories = new Set(
+      [...(pattern.targetCategories || []), ...(previousPattern?.targetCategories || [])]
+        .filter(Boolean)
+        .map(v => String(v).trim())
+    );
+
+    const orFilters = [];
+    // If specific targetCategories are set on a non-default pattern, sync only those categories
+    // so custom patterns sharing an examType (e.g. a second SSC variant) do not overwrite unrelated mocks.
+    const shouldMatchExamType = examTypes.size > 0 && (Boolean(pattern.isDefault) || categories.size === 0);
+    if (shouldMatchExamType) {
+      orFilters.push({
+        exam: { $in: Array.from(examTypes).map(t => new RegExp(`^${escapeRegex(t)}$`, 'i')) }
+      });
+    }
+    if (categories.size > 0) {
+      const catRegexes = Array.from(categories).map(c => new RegExp(`^${escapeRegex(c)}$`, 'i'));
+      orFilters.push({ category: { $in: catRegexes } });
+      orFilters.push({ targetCategories: { $in: catRegexes } });
+    }
+    if (orFilters.length === 0) return 0;
+
+    const matchingMocks = await MockModel.find({ $or: orFilters })
+      .select({ _id: 1, id: 1, mockType: 1, totalQuestions: 1, sections: 1 })
+      .lean();
+
+    if (matchingMocks.length === 0) return 0;
+
+    const secPat = pattern.sectionalPattern || {};
+    const fullCorrect = Number(pattern.correctMarks ?? 1);
+    const fullNeg = Math.abs(Number(pattern.negativeMarking ?? 0.25));
+    const secCorrect = Number(secPat.correctMarks ?? fullCorrect);
+    const secNeg = Math.abs(Number(secPat.negativeMarking ?? fullNeg));
+    const isFullSecTimer = pattern.timerType === 'SECTIONAL' || Boolean(pattern.rules?.sectionalTimer);
+    const isSecTimer = secPat.timerType === 'SECTIONAL';
+
+    const ops = matchingMocks.map((m) => {
+      const qCount = Math.max(0, Number(m.totalQuestions || 0));
+      if (m.mockType === 'SECTIONAL') {
+        const secDur = Math.max(1, Number(secPat.durationMinutes || pattern.durationMinutes || 20));
+        return {
+          updateOne: {
+            filter: { _id: m._id },
+            update: {
+              $set: {
+                durationMinutes: secDur,
+                totalMarks: qCount > 0 ? Number((qCount * secCorrect).toFixed(2)) : Number(secPat.questionsPerTest || 25) * secCorrect,
+                markingScheme: { correct: secCorrect, incorrect: -secNeg },
+                rules: {
+                  noSectionSwitch: secPat.noSectionSwitch !== false,
+                  sectionalTimer: isSecTimer,
+                  sectionalDurationMinutes: isSecTimer ? secDur : 0,
+                  timerMinutes: secDur,
+                  subsectionsPerSubject: Math.max(1, Number(secPat.subsections || 1))
+                }
+              }
+            }
+          }
+        };
+      }
+      const fullDur = Math.max(1, Number(pattern.durationMinutes || 120));
+      const fullSecDur = isFullSecTimer
+        ? Math.max(1, Number(pattern.rules?.sectionalDurationMinutes || Math.round(fullDur / Math.max(1, (pattern.sections || []).length))))
+        : 0;
+      return {
+        updateOne: {
+          filter: { _id: m._id },
+          update: {
+            $set: {
+              durationMinutes: fullDur,
+              totalMarks: qCount > 0 ? Number((qCount * fullCorrect).toFixed(2)) : Number(pattern.totalMarks || 0),
+              markingScheme: { correct: fullCorrect, incorrect: -fullNeg },
+              rules: {
+                noSectionSwitch: pattern.rules?.noSectionSwitch !== false,
+                sectionalTimer: isFullSecTimer,
+                sectionalDurationMinutes: fullSecDur,
+                timerMinutes: fullDur,
+                subsectionsPerSubject: Math.max(1, Number(pattern.rules?.subsectionsPerSubject || 1))
+              }
+            }
+          }
+        }
+      };
+    });
+
+    const bulkRes = await MockModel.bulkWrite(ops);
+    return bulkRes.modifiedCount ?? ops.length;
   }
 }
 

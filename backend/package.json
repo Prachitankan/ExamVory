@@ -1,7 +1,7 @@
 {
-  "name": "study-nation-backend",
+  "name": "examvory-backend",
   "version": "1.0.0",
-  "description": "Backend REST API for Study Nation Exam Platform",
+  "description": "Backend REST API for Examvory Exam Platform",
   "main": "src/server.js",
   "type": "module",
   "scripts": {
@@ -10,7 +10,7 @@
     "free:port": "powershell -Command \"$p = (Get-NetTCPConnection -LocalPort 5000 -ErrorAction SilentlyContinue).OwningProcess; if ($p) { Stop-Process -Id $p -Force; Write-Host 'Port 5000 freed!' } else { Write-Host 'Port 5000 is already free.' }\""
   },
   "keywords": [
-    "study-nation",
+    "examvory",
     "mock-test",
     "ssc",
     "banking",

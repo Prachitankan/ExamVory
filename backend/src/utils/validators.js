@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import { maskEmail, redactSensitiveText } from '../config/security.js';
 
 /**
- * Validation and High-Entropy Cryptographic Helpers for Study Nation
+ * Validation and High-Entropy Cryptographic Helpers for Examvory
  * Formulated in compliance with CERT-In & CCA post-eMudhra PKI / Authentication guidelines:
  * - High-entropy CSPRNG key & token generation (replaces predictable pseudo-randomness)
  * - Strict regex input sanitization and verification

@@ -45,7 +45,7 @@ function getTransporter() {
  * Sends Verification Email using SMTP
  */
 export async function sendVerificationEmail({ name, email, verificationLink, token }) {
-  const fromAddress = process.env.SMTP_FROM || `"Study Nation" <${process.env.SMTP_USER}>`;
+  const fromAddress = process.env.SMTP_FROM || `"Examvory" <${process.env.SMTP_USER}>`;
   const mailTransporter = getTransporter();
 
   const htmlContent = `
@@ -53,7 +53,7 @@ export async function sendVerificationEmail({ name, email, verificationLink, tok
 <html>
 <head>
   <meta charset="utf-8">
-  <title>Complete Your Registration - Study Nation</title>
+  <title>Complete Your Registration - Examvory</title>
   <style>
     body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #0b0f19; margin: 0; padding: 20px; color: #f1f5f9; }
     .container { max-width: 580px; margin: 0 auto; background: #131b2e; border: 1px solid #1e293b; border-radius: 16px; overflow: hidden; box-shadow: 0 10px 25px rgba(0,0,0,0.5); }
@@ -75,14 +75,14 @@ export async function sendVerificationEmail({ name, email, verificationLink, tok
 <body>
   <div class="container">
     <div class="header">
-      <h1>Study Nation</h1>
+      <h1>Examvory</h1>
       <p>Official Government Exam CBT Simulation & Rank Portal</p>
     </div>
     <div class="content">
       <div class="greeting">Hello, ${name || 'Aspirant'}!</div>
       <div class="badge">Registration Step Required</div>
       <div class="message">
-        Thank you for initiating your registration on Study Nation. To complete your account creation and begin practicing 100% free authentic CBT shift mock papers, please verify your email address below.
+        Thank you for initiating your registration on Examvory. To complete your account creation and begin practicing 100% free authentic CBT shift mock papers, please verify your email address below.
       </div>
       <div class="btn-container">
         <a href="${verificationLink}" class="btn" target="_blank">Verify Email & Complete Registration →</a>
@@ -97,7 +97,7 @@ export async function sendVerificationEmail({ name, email, verificationLink, tok
     </div>
     <div class="footer">
       If you did not request this registration, please ignore this email.<br>
-      © 2026 Study Nation. All rights reserved.
+      © 2026 Examvory. All rights reserved.
     </div>
   </div>
 </body>
@@ -111,8 +111,8 @@ export async function sendVerificationEmail({ name, email, verificationLink, tok
       const info = await mailTransporter.sendMail({
         from: fromAddress,
         to: email,
-        subject: 'Complete Your Registration - Study Nation',
-        text: `Hello ${name || 'Aspirant'},\n\nPlease complete your registration on Study Nation by clicking this link:\n${verificationLink}\n\nThis link expires in 24 hours.\n\nThank you,\nStudy Nation Team`,
+        subject: 'Complete Your Registration - Examvory',
+        text: `Hello ${name || 'Aspirant'},\n\nPlease complete your registration on Examvory by clicking this link:\n${verificationLink}\n\nThis link expires in 24 hours.\n\nThank you,\nExamvory Team`,
         html: htmlContent
       });
 
@@ -131,7 +131,7 @@ export async function sendVerificationEmail({ name, email, verificationLink, tok
         console.error(`   Google accounts DO NOT allow normal account passwords for SMTP.`);
         console.error(`   To send live emails with Gmail, you must use a 16-character 'App Password':`);
         console.error(`   👉 1. Open: https://myaccount.google.com/apppasswords`);
-        console.error(`   👉 2. Create an app name (e.g. "Study Nation")`);
+        console.error(`   👉 2. Create an app name (e.g. "Examvory")`);
         console.error(`   👉 3. Copy the 16-character generated password (e.g. "abcd efgh ijkl mnop")`);
         console.error(`   👉 4. Paste it into backend/.env as SMTP_PASS=abcdefghijklmnop\n`);
       }

@@ -2,10 +2,12 @@ import './globals.css';
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
 import AuthModal from '../components/AuthModal';
+import AuthTransitionLoader from '../components/AuthTransitionLoader';
+import NoMockToast from '../components/NoMockToast';
 import { AuthProvider } from '../context/AuthContext';
 
 export const metadata = {
-  title: 'Study Nation | All Government Exam Free Mocks & Score Predictor',
+  title: 'Examvory | All Government Exam Free Mocks & Score Predictor',
   description: 'Practice real exam-shift mock tests across SSC, Banking, Railways, DSSSB & State PSC with bilingual question simulation, official negative marking, and automated answer-sheet rank & score calculation.',
   icons: {
     icon: '/favicon.png',
@@ -31,6 +33,8 @@ export default function RootLayout({ children }) {
           <main style={{ flex: 1 }}>{children}</main>
           <Footer />
           <AuthModal />
+          <AuthTransitionLoader />
+          <NoMockToast />
         </AuthProvider>
       </body>
     </html>

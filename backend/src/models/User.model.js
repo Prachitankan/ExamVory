@@ -23,9 +23,16 @@ const UserSchema = new mongoose.Schema(
     },
     mobile: {
       type: String,
-      required: [true, 'Mobile number is required'],
+      required: [
+        function () {
+          return this.role !== 'admin';
+        },
+        'Mobile number is required'
+      ],
       unique: true,
+      sparse: true,
       trim: true,
+      set: (v) => (v && String(v).trim() ? String(v).trim() : undefined),
       match: [/^(?:\+91|91)?[6-9]\d{9}$/, 'Please enter a valid 10-digit mobile number']
     },
     passwordHash: {

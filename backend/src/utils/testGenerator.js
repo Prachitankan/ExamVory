@@ -221,9 +221,10 @@ export function generateTestsFromBank({
         markingScheme: { correct: correctMarks, incorrect: -Math.abs(negativeMarks) },
         sections: mockSections,
         rules: {
-          noSectionSwitch: true, // Strict no section switching across all Indian CBTs
+          noSectionSwitch: pattern.rules?.noSectionSwitch !== false,
           sectionalTimer: isSectionalTimer,
           sectionalDurationMinutes,
+          subsectionsPerSubject: Math.max(1, Number(pattern.rules?.subsectionsPerSubject || 1)),
           timerMinutes: pattern.durationMinutes || (isSectionalTimer ? 60 : 120)
         },
         isPYQ: Boolean(isPYQ),
@@ -249,8 +250,14 @@ export function generateTestsFromBank({
       q => q.subject === targetSubject && q.isValidated !== false
     );
 
-    const questionsPerTest = targetSecConfig?.questionCount || pattern.totalQuestions || 25;
-    const secDuration = targetSecConfig?.durationMinutes || sectionalDurationMinutes || 15;
+    const secPat = pattern.sectionalPattern || {};
+    const questionsPerTest = Math.max(1, Number(secPat.questionsPerTest || targetSecConfig?.questionCount || pattern.totalQuestions || 25));
+    const secDuration = Math.max(1, Number(secPat.durationMinutes || targetSecConfig?.durationMinutes || sectionalDurationMinutes || 15));
+    const secSubCount = Math.max(1, Number(secPat.subsections || targetSecConfig?.subsections || 1));
+    const secCorrectMarks = Number(secPat.correctMarks ?? correctMarks);
+    const secNegativeMarks = Math.abs(Number(secPat.negativeMarking ?? negativeMarks));
+    const secIsSectionalTimer = secPat.timerType ? secPat.timerType === 'SECTIONAL' : true;
+    const secNoSwitch = secPat.noSectionSwitch !== undefined ? Boolean(secPat.noSectionSwitch) : (pattern.rules?.noSectionSwitch !== false);
 
     for (let testIdx = 1; testIdx <= count; testIdx++) {
       const selected = selectQuestionsForSection(pool, questionsPerTest, allowReuse);
@@ -261,40 +268,53 @@ export function generateTestsFromBank({
         );
       }
 
-      const mockQuestions = selected.map((q, idx) => {
-        modifiedQuestionIds.add(q.id);
-        return {
-          id: q.id,
-          questionNumber: idx + 1,
-          localQuestionNumber: idx + 1,
-          section: targetSecConfig?.name || targetSubject,
-          sectionNumber: 1,
-          subject: targetSubject,
-          topic: q.topic || 'General',
-          passage: q.passage || null,
-          text: q.questionText,
-          options: (q.options || []).map(o => o.text || o),
-          correctOptionIndex: q.correctOptionIndex,
-          correctOptionText: q.options?.[q.correctOptionIndex]?.text || '',
-          marks: q.marks || correctMarks,
-          negativeMarks: q.negativeMarks !== undefined ? q.negativeMarks : negativeMarks,
-          en: {
-            text: q.questionText,
+      const secBaseName = targetSecConfig?.name || targetSubject;
+      const secSections = [];
+      const mockQuestions = [];
+      const qPerSub = Math.ceil(selected.length / secSubCount);
+      let globalIdx = 1;
+
+      for (let subIdx = 0; subIdx < secSubCount; subIdx++) {
+        const subSlice = selected.slice(subIdx * qPerSub, (subIdx + 1) * qPerSub);
+        if (subSlice.length === 0) continue;
+        const subName = secSubCount > 1 ? `${secBaseName} (Part ${subIdx + 1})` : secBaseName;
+        secSections.push(subName);
+
+        subSlice.forEach((q, idx) => {
+          modifiedQuestionIds.add(q.id);
+          mockQuestions.push({
+            id: q.id,
+            questionNumber: globalIdx++,
+            localQuestionNumber: idx + 1,
+            section: subName,
+            sectionNumber: subIdx + 1,
+            subject: targetSubject,
+            topic: q.topic || 'General',
             passage: q.passage || null,
-            options: (q.options || []).map(o => o.text || o)
-          },
-          hi: {
             text: q.questionText,
-            passage: q.passage || null,
-            options: (q.options || []).map(o => o.text || o)
-          }
-        };
-      });
+            options: (q.options || []).map(o => o.text || o),
+            correctOptionIndex: q.correctOptionIndex,
+            correctOptionText: q.options?.[q.correctOptionIndex]?.text || '',
+            marks: secCorrectMarks,
+            negativeMarks: secNegativeMarks,
+            en: {
+              text: q.questionText,
+              passage: q.passage || null,
+              options: (q.options || []).map(o => o.text || o)
+            },
+            hi: {
+              text: q.questionText,
+              passage: q.passage || null,
+              options: (q.options || []).map(o => o.text || o)
+            }
+          });
+        });
+      }
 
       const mockId = `mock_${crypto.randomUUID()}`;
       const secMock = {
         id: mockId,
-        title: `${finalExamName} - ${targetSecConfig?.name || targetSubject} Sectional Test #${testIdx}`,
+        title: `${finalExamName} - ${secBaseName} Sectional Test #${testIdx}`,
         category: finalCategory,
         targetCategories,
         exam: deriveExamGroup(finalCategory),
@@ -305,13 +325,14 @@ export function generateTestsFromBank({
         mockType: 'SECTIONAL',
         durationMinutes: secDuration,
         totalQuestions: mockQuestions.length,
-        totalMarks: mockQuestions.length * correctMarks,
-        markingScheme: { correct: correctMarks, incorrect: -Math.abs(negativeMarks) },
-        sections: [targetSecConfig?.name || targetSubject],
+        totalMarks: Number((mockQuestions.length * secCorrectMarks).toFixed(2)),
+        markingScheme: { correct: secCorrectMarks, incorrect: -secNegativeMarks },
+        sections: secSections,
         rules: {
-          noSectionSwitch: true,
-          sectionalTimer: true,
-          sectionalDurationMinutes: secDuration,
+          noSectionSwitch: secNoSwitch,
+          sectionalTimer: secIsSectionalTimer,
+          sectionalDurationMinutes: secIsSectionalTimer ? secDuration : 0,
+          subsectionsPerSubject: secSubCount,
           timerMinutes: secDuration
         },
         isPYQ: Boolean(isPYQ),

@@ -1,4 +1,4 @@
-# Study Nation - All Government Exam CBT Mock Tests & Rank Predictor
+# Examvory - All Government Exam CBT Mock Tests & Rank Predictor
 
 > A high-performance government examination preparation portal for **DSSSB**, **SSC**, and **State Exams**, featuring authentic CBT exam simulations (timed subsections, strict section locking, bilingual support), automated TCS iON / DigiALM answer key ingestion, rank prediction, and a comprehensive candidate management desk.
 
@@ -9,7 +9,7 @@
 The project is structured with a clean separation of concerns between the Express REST API backend and the Next.js App Router frontend:
 
 ```text
-study-nation/
+examvory/
 ├── backend/                       # Node.js + Express REST API Server
 │   ├── src/
 │   │   ├── config/                # MongoDB Atlas & connection handlers
@@ -68,8 +68,8 @@ Key variables inside `backend/.env`:
 * `NODE_ENV`: `development` or `production`.
 * `FRONTEND_URL`: URL of the Next.js client (default: `http://localhost:3000`).
 * `JWT_SECRET`: Secret key used for signing session tokens (must be 32+ characters in production).
-* `MONGODB_URI`: Your MongoDB Atlas connection URI or local MongoDB daemon (`mongodb://127.0.0.1:27017/studynation`).
-* `CORS_ORIGINS`: Comma-separated list of allowed frontend origins in production (e.g., `https://studynation.in`).
+* `MONGODB_URI`: Your MongoDB Atlas connection URI or local MongoDB daemon (`mongodb://127.0.0.1:27017/examvory`).
+* `CORS_ORIGINS`: Comma-separated list of allowed frontend origins in production (e.g., `https://examvory.in`).
 * `ADMIN_EMAIL` & `ADMIN_PASSWORD`: Optional production bootstrap credentials used once if the database has no admin account yet.
 * `SMTP_*`: (Optional) Gmail or custom SMTP credentials for automated email verification links.
 

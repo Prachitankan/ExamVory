@@ -11,6 +11,23 @@ const SectionConfigSchema = new mongoose.Schema(
   { _id: false }
 );
 
+const SectionalPatternSchema = new mongoose.Schema(
+  {
+    timerType: {
+      type: String,
+      enum: ['COLLECTIVE', 'SECTIONAL'],
+      default: 'COLLECTIVE'
+    },
+    durationMinutes: { type: Number, default: 24 },
+    questionsPerTest: { type: Number, default: 25 },
+    subsections: { type: Number, default: 1 },
+    correctMarks: { type: Number, default: 1 },
+    negativeMarking: { type: Number, default: 0.25 },
+    noSectionSwitch: { type: Boolean, default: true }
+  },
+  { _id: false }
+);
+
 const ExamPatternSchema = new mongoose.Schema(
   {
     id: {
@@ -62,6 +79,10 @@ const ExamPatternSchema = new mongoose.Schema(
       sectionalTimer: { type: Boolean, default: false },
       sectionalDurationMinutes: { type: Number, default: 0 },
       subsectionsPerSubject: { type: Number, default: 1 }
+    },
+    sectionalPattern: {
+      type: SectionalPatternSchema,
+      default: () => ({})
     },
     sections: [SectionConfigSchema],
     isDefault: {

@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { fetchApi } from '../utils/api';
 import { ALL_EXAM_CATEGORIES } from '../utils/categories';
+import { renderFormattedText } from '../utils/formatText';
 
 const PAGE_SIZE = 25;
 
@@ -1113,12 +1114,12 @@ export default function MockReviewModal({ mockId, onClose, onMockUpdated, onMock
                             )}
 
                             <div style={{ fontSize: '0.9rem', fontWeight: 600, color: '#0f172a', lineHeight: 1.55, whiteSpace: 'pre-line', marginBottom: hiText ? 6 : 12 }}>
-                              {q.en?.text || q.text}
+                              {renderFormattedText(q.en?.text || q.hi?.text || q.text)}
                             </div>
 
                             {hiText && (
                               <div style={{ fontSize: '0.86rem', color: '#334155', lineHeight: 1.5, whiteSpace: 'pre-line', marginBottom: 12, paddingLeft: 10, borderLeft: '2px solid #cbd5e1' }}>
-                                {hiText}
+                                {renderFormattedText(hiText)}
                               </div>
                             )}
 

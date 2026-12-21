@@ -32,7 +32,7 @@ import { DSSSB_EXAM_CATEGORIES } from '../../utils/categories';
 
 export default function CandidateDashboardPage() {
   const router = useRouter();
-  const { user, token, logout, loading: authLoading } = useAuth();
+  const { user, token, logout, loading: authLoading, authTransition, completeAuthTransition } = useAuth();
 
   const [dashboardData, setDashboardData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -43,16 +43,19 @@ export default function CandidateDashboardPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [filterType, setFilterType] = useState('ALL'); // 'ALL' | 'ATTEMPTED' | 'UNATTEMPTED'
 
-  useEffect(() => {
-    if (!authLoading && !user) {
-      router.push('/login');
-      return;
-    }
+  const isLoggingOut = authTransition?.mode === 'logout';
 
+  useEffect(() => {
+    if (!authLoading && !user && !isLoggingOut) {
+      router.replace('/login');
+    }
+  }, [user, authLoading, isLoggingOut, router]);
+
+  useEffect(() => {
     if (user) {
       loadDashboard();
     }
-  }, [user, authLoading, router]);
+  }, [user?.id]);
 
   const loadDashboard = async () => {
     setLoading(true);
@@ -65,6 +68,7 @@ export default function CandidateDashboardPage() {
       setError(err.message || 'Could not load dashboard data. Please try again.');
     } finally {
       setLoading(false);
+      completeAuthTransition();
     }
   };
 

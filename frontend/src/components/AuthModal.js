@@ -21,7 +21,7 @@ import { ALL_EXAM_CATEGORIES } from '../utils/categories';
 
 export default function AuthModal() {
   const router = useRouter();
-  const { isAuthModalOpen, closeAuthModal, login, register, resendVerification } = useAuth();
+  const { isAuthModalOpen, closeAuthModal, login, register, resendVerification, beginAuthTransition } = useAuth();
 
   const [tab, setTab] = useState('login'); // 'login' | 'register'
   const [identifier, setIdentifier] = useState('');
@@ -61,13 +61,7 @@ export default function AuthModal() {
     setLoading(true);
 
     try {
-      const loggedUser = await login(identifier, password);
-      closeAuthModal();
-      if (loggedUser.role === 'admin') {
-        router.push('/admin');
-      } else {
-        router.push('/dashboard');
-      }
+      await login(identifier, password);
     } catch (err) {
       if (err.data?.requiresEmailVerification || err.message?.toLowerCase().includes('verified')) {
         setUnverifiedEmail(err.data?.email || identifier);
@@ -92,7 +86,14 @@ export default function AuthModal() {
         setResendCooldown(45);
       } else {
         closeAuthModal();
-        router.push('/dashboard');
+        beginAuthTransition({
+          mode: 'login',
+          targetPath: '/dashboard',
+          message: 'Loading your dashboard...',
+          subMessage: 'Please wait while we prepare your workspace',
+          waitingForReady: true
+        });
+        router.replace('/dashboard');
       }
     } catch (err) {
       setError(err.message || 'Registration failed. Please check your details.');
@@ -140,7 +141,7 @@ export default function AuthModal() {
             >
               <img
                 src="/logo.png"
-                alt="Study Nation Logo"
+                alt="Examvory Logo"
                 width={38}
                 height={38}
                 style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block' }}

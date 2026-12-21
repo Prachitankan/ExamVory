@@ -26,11 +26,13 @@ import {
 } from 'lucide-react';
 import { fetchApi } from '../utils/api';
 import { ALL_EXAM_CATEGORIES, ALL_EXAM_GROUPS, DSSSB_EXAM_CATEGORIES, mockMatchesCategory } from '../utils/categories';
+import { resolvePatternForCategory, formatDurationShort } from '../utils/patterns';
 import CategoryCard from '../components/CategoryCard';
 import TestimonialsSection from '../components/TestimonialsSection';
 
 export default function HomePage() {
   const [mocks, setMocks] = useState([]);
+  const [examPatterns, setExamPatterns] = useState([]);
   const [loading, setLoading] = useState(true);
 
   // Group & Search filters
@@ -45,8 +47,12 @@ export default function HomePage() {
   const loadMocks = async () => {
     setLoading(true);
     try {
-      const data = await fetchApi('/mocks');
-      setMocks(data.mocks || []);
+      const [mocksData, patternsData] = await Promise.all([
+        fetchApi('/mocks'),
+        fetchApi('/exam-patterns').catch(() => ({ patterns: [] }))
+      ]);
+      setMocks(mocksData.mocks || []);
+      setExamPatterns(patternsData?.patterns || []);
     } catch (err) {
       console.error('Failed to load mocks from backend:', err);
     } finally {
@@ -397,7 +403,7 @@ export default function HomePage() {
                       : `${ALL_EXAM_GROUPS.find(g => g.key === selectedGroup)?.label} Categories (${filteredCategories.length})`)}
               </div>
               <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
-                Click an exam to select Full-Length or Sectional Mocks
+                Coloured exams have live mocks • Dull exams have no mocks yet
               </div>
             </div>
 
@@ -423,6 +429,8 @@ export default function HomePage() {
                     key={category.id}
                     category={category}
                     mockCount={categoryCounts[category.name] || 0}
+                    loading={loading}
+                    pattern={resolvePatternForCategory(category, examPatterns)}
                   />
                 ))}
               </div>
@@ -485,7 +493,7 @@ export default function HomePage() {
                               border: isSectional ? '1px solid rgba(2, 132, 199, 0.25)' : '1px solid rgba(79, 70, 229, 0.25)'
                             }}
                           >
-                            {isSectional ? '⚡ Sectional (24m)' : '⏱️ Full-Length (2h)'}
+                            {isSectional ? `⚡ Sectional (${mock.durationMinutes}m)` : `⏱️ Full-Length (${formatDurationShort(mock.durationMinutes)})`}
                           </span>
                           <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
                             {mock.examYear} Shift
@@ -499,7 +507,7 @@ export default function HomePage() {
                         <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', display: 'flex', gap: 10, marginBottom: 16 }}>
                           <span>📝 {mock.totalQuestions} Qs</span>
                           <span>⏱️ {mock.durationMinutes} Min</span>
-                          <span>🎯 -0.25 Neg</span>
+                          <span>🎯 {mock.markingScheme?.incorrect ?? -0.25} Neg</span>
                         </div>
                       </div>
 
@@ -578,7 +586,7 @@ export default function HomePage() {
                               border: isSectional ? '1px solid rgba(2, 132, 199, 0.25)' : '1px solid rgba(79, 70, 229, 0.25)'
                             }}
                           >
-                            {isSectional ? '⚡ Sectional (24 Min)' : '⏱️ Full-Length (2 Hours)'}
+                            {isSectional ? `⚡ Sectional (${mock.durationMinutes} Min)` : `⏱️ Full-Length (${mock.durationMinutes} Min)`}
                           </span>
                           <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 600 }}>
                             {mock.examYear} Shift
@@ -632,9 +640,9 @@ export default function HomePage() {
                         >
                           <span>⏱️ {mock.durationMinutes} Min</span>
                           <span>📝 {mock.totalQuestions} Qs</span>
-                          <span>🎯 -0.25</span>
+                          <span>🎯 {mock.markingScheme?.incorrect ?? -0.25}</span>
                           <span style={{ color: '#d97706', marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 3 }}>
-                            <Lock size={11} /> Locked
+                            <Lock size={11} /> {mock.rules?.noSectionSwitch === false ? 'Switchable' : 'Locked'}
                           </span>
                         </div>
                       </div>

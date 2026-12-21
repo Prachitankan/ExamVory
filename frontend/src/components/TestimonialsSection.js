@@ -202,7 +202,7 @@ export default function TestimonialsSection() {
               Live Candidate Reviews & Ratings
             </span>
             <h2 style={{ fontSize: 'clamp(1.6rem, 3.8vw, 2.2rem)', fontWeight: 800, fontFamily: 'Outfit', color: 'var(--text-main)', margin: '8px 0' }}>
-              What Aspirants Say About Study Nation
+              What Aspirants Say About Examvory
             </h2>
             <p style={{ color: 'var(--text-muted)', fontSize: '0.92rem', margin: 0, lineHeight: 1.6 }}>
               Real examination feedback from selected candidates and active aspirants preparing for exams with authentic TCS iON shift simulations.
@@ -451,7 +451,7 @@ export default function TestimonialsSection() {
               No {selectedStar}-Star Reviews Found
             </h3>
             <p style={{ color: 'var(--text-muted)', fontSize: '0.88rem', maxWidth: 460, margin: '0 auto 20px auto', lineHeight: 1.5 }}>
-              All aspirants have rated Study Nation 4 or 5 stars! If you have attempted our tests, feel free to share your review.
+              All aspirants have rated Examvory 4 or 5 stars! If you have attempted our tests, feel free to share your review.
             </p>
             <div style={{ display: 'flex', gap: 12, justifyContent: 'center' }}>
               <button onClick={() => setSelectedStar('all')} className="btn btn-soft btn-sm">

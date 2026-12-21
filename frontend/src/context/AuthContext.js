@@ -1,6 +1,7 @@
 'use client';
 
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
+import { useRouter, usePathname } from 'next/navigation';
 import { fetchApi } from '../utils/api';
 
 function sanitizeStoredUser(u) {
@@ -18,7 +19,7 @@ function scrubLegacyAuthStorage() {
   if (typeof window === 'undefined') return;
   try {
     Object.keys(localStorage).forEach((k) => {
-      if (!k.startsWith('studynation_') && (k.endsWith('_token') || k.endsWith('_user'))) {
+      if (!k.startsWith('examvory_') && (k.endsWith('_token') || k.endsWith('_user'))) {
         localStorage.removeItem(k);
       }
     });
@@ -40,21 +41,86 @@ const AuthContext = createContext({
   isAuthModalOpen: false,
   openAuthModal: () => {},
   closeAuthModal: () => {},
-  loading: true
+  loading: true,
+  authTransition: null,
+  beginAuthTransition: () => {},
+  completeAuthTransition: () => {}
 });
 
 export function AuthProvider({ children }) {
+  const router = useRouter();
+  const pathname = usePathname();
   const [user, setUser] = useState(null);
   const [token, setToken] = useState(null);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [authTransition, setAuthTransition] = useState(null);
+  const safetyTimerRef = useRef(null);
+  const settleTimerRef = useRef(null);
+
+  const clearTransitionTimers = useCallback(() => {
+    if (safetyTimerRef.current) {
+      clearTimeout(safetyTimerRef.current);
+      safetyTimerRef.current = null;
+    }
+    if (settleTimerRef.current) {
+      clearTimeout(settleTimerRef.current);
+      settleTimerRef.current = null;
+    }
+  }, []);
+
+  const completeAuthTransition = useCallback(() => {
+    clearTransitionTimers();
+    setAuthTransition(null);
+  }, [clearTransitionTimers]);
+
+  const beginAuthTransition = useCallback(
+    ({ mode, targetPath, message, subMessage, waitingForReady = false }) => {
+      clearTransitionTimers();
+      setAuthTransition({
+        mode,
+        targetPath,
+        message,
+        subMessage,
+        waitingForReady,
+        startedAt: Date.now()
+      });
+
+      const maxWaitMs = waitingForReady ? 12000 : 4000;
+      safetyTimerRef.current = setTimeout(() => {
+        setAuthTransition(null);
+        safetyTimerRef.current = null;
+      }, maxWaitMs);
+    },
+    [clearTransitionTimers]
+  );
+
+  useEffect(() => {
+    return () => clearTransitionTimers();
+  }, [clearTransitionTimers]);
+
+  // Dismiss non-data-gated transition loaders once the target route has mounted and painted
+  useEffect(() => {
+    if (!authTransition) return;
+    if (pathname === authTransition.targetPath && !authTransition.waitingForReady) {
+      settleTimerRef.current = setTimeout(() => {
+        completeAuthTransition();
+      }, 150);
+    }
+    return () => {
+      if (settleTimerRef.current) {
+        clearTimeout(settleTimerRef.current);
+        settleTimerRef.current = null;
+      }
+    };
+  }, [authTransition, pathname, completeAuthTransition]);
 
   useEffect(() => {
     scrubLegacyAuthStorage();
 
     // Restore user session from localStorage
-    const savedToken = typeof window !== 'undefined' ? localStorage.getItem('studynation_token') : null;
-    const savedUser = typeof window !== 'undefined' ? localStorage.getItem('studynation_user') : null;
+    const savedToken = typeof window !== 'undefined' ? localStorage.getItem('examvory_token') : null;
+    const savedUser = typeof window !== 'undefined' ? localStorage.getItem('examvory_user') : null;
 
     if (savedToken && savedUser) {
       try {
@@ -64,20 +130,20 @@ export function AuthProvider({ children }) {
           .then((res) => {
             if (res?.user) {
               setUser(res.user);
-              localStorage.setItem('studynation_user', JSON.stringify(sanitizeStoredUser(res.user)));
+              localStorage.setItem('examvory_user', JSON.stringify(sanitizeStoredUser(res.user)));
             }
           })
           .catch((err) => {
             if (err?.status === 401) {
               setUser(null);
               setToken(null);
-              localStorage.removeItem('studynation_token');
-              localStorage.removeItem('studynation_user');
+              localStorage.removeItem('examvory_token');
+              localStorage.removeItem('examvory_user');
             }
           });
       } catch (e) {
-        localStorage.removeItem('studynation_token');
-        localStorage.removeItem('studynation_user');
+        localStorage.removeItem('examvory_token');
+        localStorage.removeItem('examvory_user');
       }
     }
     setLoading(false);
@@ -90,13 +156,24 @@ export function AuthProvider({ children }) {
     });
 
     if (data && data.token && data.user) {
+      const targetPath = data.user.role === 'admin' ? '/admin' : '/dashboard';
+      beginAuthTransition({
+        mode: 'login',
+        targetPath,
+        message: targetPath === '/admin' ? 'Loading Admin Portal...' : 'Loading your dashboard...',
+        subMessage: 'Please wait while we prepare your workspace',
+        waitingForReady: true
+      });
       const safeUser = sanitizeStoredUser(data.user);
       setUser(data.user);
       setToken(data.token);
-      localStorage.setItem('studynation_token', data.token);
-      localStorage.setItem('studynation_user', JSON.stringify(safeUser));
+      localStorage.setItem('examvory_token', data.token);
+      localStorage.setItem('examvory_user', JSON.stringify(safeUser));
+      setIsAuthModalOpen(false);
+      router.replace(targetPath);
+    } else {
+      setIsAuthModalOpen(false);
     }
-    setIsAuthModalOpen(false);
     return data.user;
   };
 
@@ -118,8 +195,8 @@ export function AuthProvider({ children }) {
       const safeUser = sanitizeStoredUser(data.user);
       setUser(data.user);
       setToken(data.token);
-      localStorage.setItem('studynation_token', data.token);
-      localStorage.setItem('studynation_user', JSON.stringify(safeUser));
+      localStorage.setItem('examvory_token', data.token);
+      localStorage.setItem('examvory_user', JSON.stringify(safeUser));
     }
     return data;
   };
@@ -132,13 +209,22 @@ export function AuthProvider({ children }) {
   };
 
   const logout = () => {
+    beginAuthTransition({
+      mode: 'logout',
+      targetPath: '/login',
+      message: 'Signing you out...',
+      subMessage: 'Redirecting to login & register page',
+      waitingForReady: false
+    });
+    setIsAuthModalOpen(false);
     setUser(null);
     setToken(null);
     if (typeof window !== 'undefined') {
-      localStorage.removeItem('studynation_token');
-      localStorage.removeItem('studynation_user');
+      localStorage.removeItem('examvory_token');
+      localStorage.removeItem('examvory_user');
       scrubLegacyAuthStorage();
     }
+    router.replace('/login');
   };
 
   const openAuthModal = () => setIsAuthModalOpen(true);
@@ -159,7 +245,10 @@ export function AuthProvider({ children }) {
         isAuthModalOpen,
         openAuthModal,
         closeAuthModal,
-        loading
+        loading,
+        authTransition,
+        beginAuthTransition,
+        completeAuthTransition
       }}
     >
       {children}

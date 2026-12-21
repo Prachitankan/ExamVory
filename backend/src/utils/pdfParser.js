@@ -121,6 +121,27 @@ export function cleanHtmlText(raw) {
 }
 
 /**
+ * Classifies single-language question text so Hindi-only text is not mislabeled as English (and vice versa).
+ */
+function buildBilingualFields(text, options, passage = null) {
+  const plain = String(text || '').replace(/<[^>]+>/g, '');
+  const devCount = (plain.match(/[\u0900-\u097F]/g) || []).length;
+  const latCount = (plain.match(/[A-Za-z]/g) || []).length;
+  const payload = {
+    text,
+    ...(passage !== undefined ? { passage: passage || null } : {}),
+    options
+  };
+  if (devCount > 0 && devCount >= latCount) {
+    return { en: null, hi: payload };
+  }
+  if (latCount > 0 && devCount === 0) {
+    return { en: payload, hi: null };
+  }
+  return { en: payload, hi: payload };
+}
+
+/**
  * Normalizes exam subject/name into professional titles across all exams
  * Does NOT force "DSSSB" if the category or target exam is SSC, RRB, Banking, etc.
  */
@@ -298,7 +319,7 @@ export function parseDigiAlmHtml(content) {
 
       let fullQuestionText = cleanStatement;
       if (passage) {
-        fullQuestionText = `<strong>Comprehension / Passage:</strong>\n${passage}\n\n<strong>Question:</strong>\n${cleanStatement}`;
+        fullQuestionText = `Comprehension / Passage:\n${passage}\n\nQuestion:\n${cleanStatement}`;
       }
 
       parsedQuestions.push({
@@ -475,8 +496,7 @@ export function extractGenericQuestionsFromText(fullText, options = {}) {
       correctOptionText: optionsFound[correctOptIdx] || optionsFound[0],
       marks: Number(options.correctMarks) || 1,
       negativeMarks: options.negativeMarks !== undefined ? Number(options.negativeMarks) : 0.25,
-      en: { text: statement, options: optionsFound.slice(0, 4) },
-      hi: { text: statement, options: optionsFound.slice(0, 4) }
+      ...buildBilingualFields(statement, optionsFound.slice(0, 4))
     });
 
     qNum++;
@@ -639,8 +659,7 @@ export function parseQuestionsFromShiftText(shiftText, headerMeta, options = {})
       correctOptionText: options[correctOptIdx] || options[0],
       marks: examGroup === 'SSC' ? 2 : 1,
       negativeMarks: examGroup === 'SSC' ? 0.50 : 0.25,
-      en: { text: questionText, options: options.slice(0, 4) },
-      hi: { text: questionText, options: options.slice(0, 4) }
+      ...buildBilingualFields(questionText, options.slice(0, 4))
     });
   }
 
@@ -1080,16 +1099,7 @@ export function buildMockModels(parsedData, customOverrides = {}) {
         section: targetSubject,
         marks: correctMarks,
         negativeMarks: Math.abs(negativeMarks),
-        en: {
-          text: q.text,
-          passage: q.passage || null,
-          options: q.options
-        },
-        hi: {
-          text: q.text,
-          passage: q.passage || null,
-          options: q.options
-        }
+        ...(q.en || q.hi ? { en: q.en || null, hi: q.hi || null } : buildBilingualFields(q.text, q.options, q.passage || null))
       }));
 
       const secMock = {
@@ -1172,16 +1182,7 @@ export function buildMockModels(parsedData, customOverrides = {}) {
       ...q,
       marks: correctMarks,
       negativeMarks: Math.abs(negativeMarks),
-      en: {
-        text: q.text,
-        passage: q.passage || null,
-        options: q.options
-      },
-      hi: {
-        text: q.text,
-        passage: q.passage || null,
-        options: q.options
-      }
+      ...(q.en || q.hi ? { en: q.en || null, hi: q.hi || null } : buildBilingualFields(q.text, q.options, q.passage || null))
     }))
   };
 
@@ -1231,16 +1232,7 @@ export function buildMockModels(parsedData, customOverrides = {}) {
         localQuestionNumber: idx + 1,
         marks: correctMarks,
         negativeMarks: Math.abs(negativeMarks),
-        en: {
-          text: q.text,
-          passage: q.passage || null,
-          options: q.options
-        },
-        hi: {
-          text: q.text,
-          passage: q.passage || null,
-          options: q.options
-        }
+        ...(q.en || q.hi ? { en: q.en || null, hi: q.hi || null } : buildBilingualFields(q.text, q.options, q.passage || null))
       }))
     };
     sectionalMocks.push(secMock);

@@ -58,7 +58,7 @@ export default function Navbar() {
             >
               <img
                 src="/logo.png"
-                alt="Study Nation Logo"
+                alt="Examvory Logo"
                 width={42}
                 height={42}
                 style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block' }}
@@ -77,7 +77,7 @@ export default function Navbar() {
                   gap: 1
                 }}
               >
-                Study<span style={{ color: 'var(--primary)' }}>Nation</span>
+                Exam<span style={{ color: 'var(--primary)' }}>vory</span>
               </span>
               <small
                 style={{

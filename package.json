@@ -1,7 +1,7 @@
 {
-  "name": "study-nation-platform",
+  "name": "examvory-platform",
   "version": "1.0.0",
-  "description": "Study Nation - All Government Exam CBT Mock Tests & Rank Predictor",
+  "description": "Examvory - All Government Exam CBT Mock Tests & Rank Predictor",
   "scripts": {
     "dev:backend": "npm run dev --prefix backend",
     "dev:frontend": "npm run dev --prefix frontend",
@@ -11,7 +11,7 @@
     "free:port": "npm run free:port --prefix backend",
     "install:all": "npm install --prefix backend && npm install --prefix frontend"
   },
-  "keywords": ["study-nation", "ssc", "banking", "railways", "dsssb", "mock-test", "nextjs", "express"],
+  "keywords": ["examvory", "ssc", "banking", "railways", "dsssb", "mock-test", "nextjs", "express"],
   "author": "",
   "license": "ISC"
 }

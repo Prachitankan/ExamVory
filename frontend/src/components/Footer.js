@@ -36,7 +36,7 @@ export default function Footer() {
               >
                 <img
                   src="/logo.png"
-                  alt="Study Nation Logo"
+                  alt="Examvory Logo"
                   width={42}
                   height={42}
                   style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block' }}
@@ -54,7 +54,7 @@ export default function Footer() {
                     gap: 5
                   }}
                 >
-                  Study<span style={{ color: 'var(--primary)' }}>Nation</span>
+                  Exam<span style={{ color: 'var(--primary)' }}>vory</span>
                 </strong>
                 <span
                   style={{
@@ -100,7 +100,7 @@ export default function Footer() {
           }}
         >
           <div>
-            © 2026 Study Nation. All rights reserved. Built for high-efficiency competitive exam revision.
+            © 2026 Examvory. All rights reserved. Built for high-efficiency competitive exam revision.
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#38bdf8' }}>
             <Sparkles size={14} />

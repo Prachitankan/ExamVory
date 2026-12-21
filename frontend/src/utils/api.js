@@ -5,7 +5,7 @@ const IS_PROD = process.env.NODE_ENV === 'production';
 let activeBase = API_BASE;
 
 export async function fetchApi(endpoint, options = {}) {
-  const token = typeof window !== 'undefined' ? localStorage.getItem('studynation_token') : null;
+  const token = typeof window !== 'undefined' ? localStorage.getItem('examvory_token') : null;
   const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
   const headers = {
     ...(isFormData ? {} : { 'Content-Type': 'application/json' }),

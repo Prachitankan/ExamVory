@@ -23,6 +23,13 @@ import {
 } from 'lucide-react';
 import { getCategoryBySlug, DSSSB_EXAM_CATEGORIES, mockMatchesCategory } from '../../../utils/categories';
 import { fetchApi } from '../../../utils/api';
+import { notifyNoMock } from '../../../components/NoMockToast';
+import {
+  resolvePatternForCategory,
+  getPatternSummary,
+  formatDurationLabel,
+  formatDurationShort
+} from '../../../utils/patterns';
 
 export default function CategoryFormatSelectionPage({ params: propParams }) {
   const hookParams = useParams();
@@ -30,7 +37,12 @@ export default function CategoryFormatSelectionPage({ params: propParams }) {
   const slug = propParams?.slug || hookParams?.slug;
 
   const [allMocks, setAllMocks] = useState([]);
+  const [examPatterns, setExamPatterns] = useState([]);
   const category = useMemo(() => getCategoryBySlug(slug, allMocks), [slug, allMocks]);
+  const patternSummary = useMemo(
+    () => getPatternSummary(resolvePatternForCategory(category, examPatterns), category),
+    [category, examPatterns]
+  );
 
   const [mocks, setMocks] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -42,9 +54,13 @@ export default function CategoryFormatSelectionPage({ params: propParams }) {
   const loadCategoryMocks = async () => {
     setLoading(true);
     try {
-      const data = await fetchApi('/mocks');
+      const [data, patternsData] = await Promise.all([
+        fetchApi('/mocks'),
+        fetchApi('/exam-patterns').catch(() => ({ patterns: [] }))
+      ]);
       const loaded = data.mocks || [];
       setAllMocks(loaded);
+      setExamPatterns(patternsData.patterns || []);
 
       const resolvedCat = getCategoryBySlug(slug, loaded);
       if (resolvedCat) {
@@ -67,6 +83,14 @@ export default function CategoryFormatSelectionPage({ params: propParams }) {
   const sectionalMocks = useMemo(() => {
     return mocks.filter((m) => m.mockType === 'SECTIONAL');
   }, [mocks]);
+
+  const [clickedFormatNotice, setClickedFormatNotice] = useState(null);
+
+  const handleEmptyFormatClick = (formatKey, formatTitle, e) => {
+    e.preventDefault();
+    setClickedFormatNotice(formatKey);
+    notifyNoMock(`${category?.shortName || 'this exam'} (${formatTitle})`, e.currentTarget);
+  };
 
   if (!category) {
     return (
@@ -266,7 +290,7 @@ export default function CategoryFormatSelectionPage({ params: propParams }) {
                     {fullMocks.length}
                   </div>
                   <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 600 }}>
-                    Full Mocks (2h)
+                    Full Mocks ({formatDurationShort(patternSummary.fullDurationMinutes)})
                   </div>
                 </div>
 
@@ -284,7 +308,7 @@ export default function CategoryFormatSelectionPage({ params: propParams }) {
                     {sectionalMocks.length}
                   </div>
                   <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 600 }}>
-                    Sectional (24m)
+                    Sectional ({formatDurationShort(patternSummary.sectionalDurationMinutes)})
                   </div>
                 </div>
               </div>
@@ -305,7 +329,7 @@ export default function CategoryFormatSelectionPage({ params: propParams }) {
               Select Format for {category.shortName}
             </h2>
             <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', margin: 0 }}>
-              Select either the complete 2-Hour Full-Length CBT simulation or the high-speed 24-minute Sectional drill.
+              Select either the complete {formatDurationLabel(patternSummary.fullDurationMinutes)} Full-Length CBT simulation or the high-speed {patternSummary.sectionalDurationMinutes}-minute Sectional drill.
             </p>
           </div>
 
@@ -316,339 +340,287 @@ export default function CategoryFormatSelectionPage({ params: propParams }) {
               gap: 22
             }}
           >
-            {/* Card 1: Full-Length Mock Tests */}
-            <Link
-              href={`/category/${category.slug}/full`}
-              className="clay-card format-card format-full"
-              style={{
+            {[
+              {
+                key: 'full',
+                href: `/category/${category.slug}/full`,
+                cardClass: 'format-full',
+                title: 'Full-Length Mock Tests',
+                badge: patternSummary.fullTimerType === 'SECTIONAL' ? 'Sectional Timer CBT' : 'Comprehensive CBT',
+                description: `Complete ${formatDurationLabel(patternSummary.fullDurationMinutes)} simulation covering ${patternSummary.fullSectionsCount} core sections (${patternSummary.fullTotalQuestions} questions, +${patternSummary.fullCorrectMarks} / -${patternSummary.fullNegativeMarks} marking). ${patternSummary.fullNoSectionSwitch ? 'Strict sectional sequencing is enforced.' : 'Free switching between sections is allowed.'}`,
+                count: fullMocks.length,
+                accent: '#4f46e5',
+                accentDark: '#4338ca',
+                strip: 'linear-gradient(90deg, #4f46e5, #818cf8)',
+                badgeBg: 'rgba(79, 70, 229, 0.1)',
+                badgeBorder: 'rgba(79, 70, 229, 0.25)',
+                ctaShadow: '0 4px 14px rgba(79, 70, 229, 0.3)',
+                ctaText: `View Full-Length Mocks (${fullMocks.length})`,
+                icon: Timer,
+                specs: [
+                  {
+                    label: 'Timer Duration',
+                    value:
+                      patternSummary.fullTimerType === 'SECTIONAL' && patternSummary.fullSectionalDuration > 0
+                        ? `${patternSummary.fullDurationMinutes} Min (${patternSummary.fullSectionalDuration}m/sec)`
+                        : formatDurationLabel(patternSummary.fullDurationMinutes),
+                    color: '#4f46e5'
+                  },
+                  {
+                    label: 'Total Questions',
+                    value: `${patternSummary.fullTotalQuestions} Questions (${patternSummary.fullSectionsCount} Sec)`,
+                    color: 'var(--text-main)'
+                  },
+                  {
+                    label: 'Section Swapping',
+                    value: patternSummary.fullNoSectionSwitch ? 'Strict Lock' : 'Switchable',
+                    color: patternSummary.fullNoSectionSwitch ? '#d97706' : '#059669',
+                    icon: patternSummary.fullNoSectionSwitch ? Lock : CheckCircle2
+                  },
+                  {
+                    label: 'Marking Scheme',
+                    value: `+${patternSummary.fullCorrectMarks} / -${patternSummary.fullNegativeMarks} Marks`,
+                    color: '#e11d48'
+                  }
+                ]
+              },
+              {
+                key: 'sectional',
+                href: `/category/${category.slug}/sectional`,
+                cardClass: 'format-sectional',
+                title: 'Sectional Mock Tests',
+                badge:
+                  patternSummary.sectionalSubsections > 1
+                    ? `Speed Drill (${patternSummary.sectionalQuestionsPerTest} Qs / ${patternSummary.sectionalSubsections} Parts)`
+                    : `Speed Drill (${patternSummary.sectionalQuestionsPerTest} Qs)`,
+                description:
+                  patternSummary.sectionalSubsections > 1
+                    ? `${patternSummary.sectionalDurationMinutes}-minute high-velocity drills structured as ${patternSummary.sectionalPartLabel} (+${patternSummary.sectionalCorrectMarks} / -${patternSummary.sectionalNegativeMarks} marking). ${patternSummary.sectionalNoSectionSwitch ? 'Strict part sequencing enforced.' : 'Free switching between parts allowed.'}`
+                    : `${patternSummary.sectionalDurationMinutes}-minute focused single-subject drills with ${patternSummary.sectionalQuestionsPerTest} questions (+${patternSummary.sectionalCorrectMarks} / -${patternSummary.sectionalNegativeMarks} marking) for rapid accuracy practice.`,
+                count: sectionalMocks.length,
+                accent: '#0284c7',
+                accentDark: '#0369a1',
+                strip: 'linear-gradient(90deg, #0284c7, #38bdf8)',
+                badgeBg: 'rgba(2, 132, 199, 0.1)',
+                badgeBorder: 'rgba(2, 132, 199, 0.25)',
+                ctaShadow: '0 4px 14px rgba(2, 132, 199, 0.3)',
+                ctaText: `View Sectional Mocks (${sectionalMocks.length})`,
+                icon: Zap,
+                specs: [
+                  {
+                    label: 'Timer Duration',
+                    value: `${formatDurationLabel(patternSummary.sectionalDurationMinutes)}${patternSummary.sectionalTimerType === 'SECTIONAL' ? ' (Sec)' : ' Total'}`,
+                    color: '#0284c7'
+                  },
+                  {
+                    label: 'Part Structure',
+                    value: patternSummary.sectionalPartLabel,
+                    color: 'var(--text-main)'
+                  },
+                  {
+                    label: 'Part Transition',
+                    value: patternSummary.sectionalNoSectionSwitch ? 'Strict Lock' : 'Switchable',
+                    color: patternSummary.sectionalNoSectionSwitch ? '#d97706' : '#059669',
+                    icon: patternSummary.sectionalNoSectionSwitch ? Lock : CheckCircle2
+                  },
+                  {
+                    label: 'Marking Scheme',
+                    value: `+${patternSummary.sectionalCorrectMarks} / -${patternSummary.sectionalNegativeMarks} Marks`,
+                    color: '#e11d48'
+                  }
+                ]
+              }
+            ].map((fmt) => {
+              const IconComp = fmt.icon;
+              const isAvailable = fmt.count > 0;
+              const showClickedMsg = clickedFormatNotice === fmt.key;
+
+              const content = (
+                <>
+                  {/* Top Accent Strip */}
+                  <div
+                    style={{
+                      position: 'absolute',
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      height: 4,
+                      background: isAvailable ? fmt.strip : 'linear-gradient(90deg, #cbd5e1, #94a3b8)'
+                    }}
+                  />
+
+                  <div style={{ width: '100%' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 18 }}>
+                      <div
+                        style={{
+                          width: 54,
+                          height: 54,
+                          borderRadius: 16,
+                          background: isAvailable ? fmt.badgeBg : '#e2e8f0',
+                          border: isAvailable ? `1px solid ${fmt.badgeBorder}` : '1px solid #cbd5e1',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          boxShadow: isAvailable ? `0 2px 10px ${fmt.badgeBg}` : 'none'
+                        }}
+                      >
+                        <IconComp size={28} color={isAvailable ? fmt.accent : '#64748b'} />
+                      </div>
+
+                      <span
+                        style={{
+                          fontSize: '0.74rem',
+                          fontWeight: 800,
+                          padding: '5px 12px',
+                          borderRadius: 999,
+                          background: isAvailable ? fmt.badgeBg : '#e2e8f0',
+                          border: isAvailable ? `1px solid ${fmt.badgeBorder}` : '1px solid #cbd5e1',
+                          color: isAvailable ? fmt.accent : '#64748b',
+                          textTransform: 'uppercase',
+                          letterSpacing: '0.04em'
+                        }}
+                      >
+                        {fmt.badge}
+                      </span>
+                    </div>
+
+                    <h3
+                      style={{
+                        fontSize: '1.45rem',
+                        fontWeight: 800,
+                        fontFamily: 'Outfit',
+                        color: isAvailable ? 'var(--text-main)' : '#475569',
+                        marginBottom: 8
+                      }}
+                    >
+                      {fmt.title}
+                    </h3>
+
+                    <p style={{ fontSize: '0.88rem', color: isAvailable ? 'var(--text-muted)' : '#64748b', lineHeight: 1.55, marginBottom: 20 }}>
+                      {fmt.description}
+                    </p>
+
+                    <div
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: '1fr 1fr',
+                        gap: 10,
+                        marginBottom: 24
+                      }}
+                    >
+                      {fmt.specs.map((spec) => {
+                        const SpecIcon = spec.icon;
+                        return (
+                          <div
+                            key={spec.label}
+                            style={{
+                              background: isAvailable ? '#f8fafc' : '#e2e8f0',
+                              padding: '10px 14px',
+                              borderRadius: 12,
+                              border: '1px solid var(--border-subtle)'
+                            }}
+                          >
+                            <div style={{ fontSize: '0.72rem', color: isAvailable ? 'var(--text-muted)' : '#64748b', fontWeight: 600 }}>
+                              {spec.label}
+                            </div>
+                            <div
+                              style={{
+                                fontSize: SpecIcon ? '0.92rem' : '1rem',
+                                fontWeight: SpecIcon ? 700 : 800,
+                                color: isAvailable ? spec.color : '#64748b',
+                                fontFamily: SpecIcon ? 'inherit' : 'Outfit',
+                                display: SpecIcon ? 'flex' : 'block',
+                                alignItems: 'center',
+                                gap: 4
+                              }}
+                            >
+                              {SpecIcon && <SpecIcon size={13} />}
+                              {spec.value}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Action Button */}
+                  <div
+                    style={{
+                      width: '100%',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      padding: '12px 18px',
+                      borderRadius: 12,
+                      background: isAvailable
+                        ? `linear-gradient(135deg, ${fmt.accent}, ${fmt.accentDark})`
+                        : '#cbd5e1',
+                      fontWeight: 700,
+                      fontSize: '0.92rem',
+                      color: isAvailable ? '#ffffff' : '#475569',
+                      boxShadow: isAvailable ? fmt.ctaShadow : 'none'
+                    }}
+                  >
+                    <span>
+                      {isAvailable
+                        ? fmt.ctaText
+                        : showClickedMsg
+                        ? 'There is no mock present'
+                        : loading
+                        ? 'Checking available mocks...'
+                        : 'No Mock Present (0)'}
+                    </span>
+                    {isAvailable ? <ArrowRight size={18} /> : <Lock size={17} />}
+                  </div>
+                </>
+              );
+
+              const cardStyle = {
                 padding: '30px 26px',
                 borderRadius: 20,
-                border: '1px solid var(--border-subtle)',
-                background: '#ffffff',
                 display: 'flex',
                 flexDirection: 'column',
                 justifyContent: 'space-between',
                 position: 'relative',
-                overflow: 'hidden',
-                boxShadow: '0 4px 20px rgba(0, 0, 0, 0.05)'
-              }}
-            >
-              {/* Top Accent Strip */}
-              <div
-                style={{
-                  position: 'absolute',
-                  top: 0,
-                  left: 0,
-                  right: 0,
-                  height: 4,
-                  background: 'linear-gradient(90deg, #4f46e5, #818cf8)'
-                }}
-              />
+                overflow: 'hidden'
+              };
 
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 18 }}>
-                  <div
-                    style={{
-                      width: 54,
-                      height: 54,
-                      borderRadius: 16,
-                      background: 'rgba(79, 70, 229, 0.1)',
-                      border: '1px solid rgba(79, 70, 229, 0.25)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      boxShadow: '0 2px 10px rgba(79, 70, 229, 0.15)'
-                    }}
-                  >
-                    <Timer size={28} color="#4f46e5" />
-                  </div>
-
-                  <span
-                    style={{
-                      fontSize: '0.74rem',
-                      fontWeight: 800,
-                      padding: '5px 12px',
-                      borderRadius: 999,
-                      background: 'rgba(79, 70, 229, 0.1)',
-                      border: '1px solid rgba(79, 70, 229, 0.3)',
-                      color: '#4f46e5',
-                      textTransform: 'uppercase',
-                      letterSpacing: '0.04em'
-                    }}
-                  >
-                    Comprehensive CBT
-                  </span>
-                </div>
-
-                <h3
+              return isAvailable ? (
+                <Link
+                  key={fmt.key}
+                  href={fmt.href}
+                  className={`clay-card format-card ${fmt.cardClass}`}
                   style={{
-                    fontSize: '1.45rem',
-                    fontWeight: 800,
-                    fontFamily: 'Outfit',
-                    color: 'var(--text-main)',
-                    marginBottom: 8
+                    ...cardStyle,
+                    border: '1px solid var(--border-subtle)',
+                    background: '#ffffff',
+                    boxShadow: '0 4px 20px rgba(0, 0, 0, 0.05)'
                   }}
                 >
-                  Full-Length Mock Tests
-                </h3>
-
-                <p style={{ fontSize: '0.88rem', color: 'var(--text-muted)', lineHeight: 1.55, marginBottom: 20 }}>
-                  Complete 2-Hour examination simulation covering all 5 core sections. Experience authentic TCS iON CBT exam pressure, strict sectional sequencing, and live rank estimation.
-                </p>
-
-                {/* Key Specifications */}
-                <div
+                  {content}
+                </Link>
+              ) : (
+                <button
+                  key={fmt.key}
+                  type="button"
+                  aria-disabled="true"
+                  onClick={(e) => handleEmptyFormatClick(fmt.key, fmt.title, e)}
+                  className={`clay-card format-card ${fmt.cardClass} is-empty`}
                   style={{
-                    display: 'grid',
-                    gridTemplateColumns: '1fr 1fr',
-                    gap: 10,
-                    marginBottom: 24
+                    ...cardStyle,
+                    width: '100%',
+                    textAlign: 'left',
+                    font: 'inherit',
+                    border: '1px solid #cbd5e1',
+                    background: '#f1f5f9',
+                    boxShadow: 'none',
+                    cursor: 'not-allowed'
                   }}
                 >
-                  <div
-                    style={{
-                      background: '#f8fafc',
-                      padding: '10px 14px',
-                      borderRadius: 12,
-                      border: '1px solid var(--border-subtle)'
-                    }}
-                  >
-                    <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 600 }}>Timer Duration</div>
-                    <div style={{ fontSize: '1rem', fontWeight: 800, color: '#4f46e5', fontFamily: 'Outfit' }}>
-                      120 Min (2 Hours)
-                    </div>
-                  </div>
-
-                  <div
-                    style={{
-                      background: '#f8fafc',
-                      padding: '10px 14px',
-                      borderRadius: 12,
-                      border: '1px solid var(--border-subtle)'
-                    }}
-                  >
-                    <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 600 }}>Total Questions</div>
-                    <div style={{ fontSize: '1rem', fontWeight: 800, color: 'var(--text-main)', fontFamily: 'Outfit' }}>
-                      100 Questions (5 Sec)
-                    </div>
-                  </div>
-
-                  <div
-                    style={{
-                      background: '#f8fafc',
-                      padding: '10px 14px',
-                      borderRadius: 12,
-                      border: '1px solid var(--border-subtle)'
-                    }}
-                  >
-                    <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 600 }}>Section Swapping</div>
-                    <div style={{ fontSize: '0.92rem', fontWeight: 700, color: '#d97706', display: 'flex', alignItems: 'center', gap: 4 }}>
-                      <Lock size={13} /> Strict Lock
-                    </div>
-                  </div>
-
-                  <div
-                    style={{
-                      background: '#f8fafc',
-                      padding: '10px 14px',
-                      borderRadius: 12,
-                      border: '1px solid var(--border-subtle)'
-                    }}
-                  >
-                    <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 600 }}>Negative Marking</div>
-                    <div style={{ fontSize: '1rem', fontWeight: 800, color: '#e11d48', fontFamily: 'Outfit' }}>
-                      -0.25 Marks
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Action Button */}
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  padding: '12px 18px',
-                  borderRadius: 12,
-                  background: 'linear-gradient(135deg, #4f46e5, #4338ca)',
-                  fontWeight: 700,
-                  fontSize: '0.92rem',
-                  color: '#ffffff',
-                  boxShadow: '0 4px 14px rgba(79, 70, 229, 0.3)'
-                }}
-              >
-                <span>View Full-Length Mocks ({fullMocks.length})</span>
-                <ArrowRight size={18} />
-              </div>
-            </Link>
-
-            {/* Card 2: Sectional Mock Tests */}
-            <Link
-              href={`/category/${category.slug}/sectional`}
-              className="clay-card format-card format-sectional"
-              style={{
-                padding: '30px 26px',
-                borderRadius: 20,
-                border: '1px solid var(--border-subtle)',
-                background: '#ffffff',
-                display: 'flex',
-                flexDirection: 'column',
-                justifyContent: 'space-between',
-                position: 'relative',
-                overflow: 'hidden',
-                boxShadow: '0 4px 20px rgba(0, 0, 0, 0.05)'
-              }}
-            >
-              {/* Top Accent Strip */}
-              <div
-                style={{
-                  position: 'absolute',
-                  top: 0,
-                  left: 0,
-                  right: 0,
-                  height: 4,
-                  background: 'linear-gradient(90deg, #0284c7, #38bdf8)'
-                }}
-              />
-
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 18 }}>
-                  <div
-                    style={{
-                      width: 54,
-                      height: 54,
-                      borderRadius: 16,
-                      background: 'rgba(2, 132, 199, 0.1)',
-                      border: '1px solid rgba(2, 132, 199, 0.25)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      boxShadow: '0 2px 10px rgba(2, 132, 199, 0.15)'
-                    }}
-                  >
-                    <Zap size={28} color="#0284c7" />
-                  </div>
-
-                  <span
-                    style={{
-                      fontSize: '0.74rem',
-                      fontWeight: 800,
-                      padding: '5px 12px',
-                      borderRadius: 999,
-                      background: 'rgba(2, 132, 199, 0.1)',
-                      border: '1px solid rgba(2, 132, 199, 0.3)',
-                      color: '#0284c7',
-                      textTransform: 'uppercase',
-                      letterSpacing: '0.04em'
-                    }}
-                  >
-                    Speed Drill (20+20)
-                  </span>
-                </div>
-
-                <h3
-                  style={{
-                    fontSize: '1.45rem',
-                    fontWeight: 800,
-                    fontFamily: 'Outfit',
-                    color: 'var(--text-main)',
-                    marginBottom: 8
-                  }}
-                >
-                  Sectional Mock Tests
-                </h3>
-
-                <p style={{ fontSize: '0.88rem', color: 'var(--text-muted)', lineHeight: 1.55, marginBottom: 20 }}>
-                  24-Minute high-velocity drills divided into two 20-question sections (Part 1 & Part 2). Strict section sequencing: Part 2 unlocks only after submitting Part 1.
-                </p>
-
-                {/* Key Specifications */}
-                <div
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: '1fr 1fr',
-                    gap: 10,
-                    marginBottom: 24
-                  }}
-                >
-                  <div
-                    style={{
-                      background: '#f8fafc',
-                      padding: '10px 14px',
-                      borderRadius: 12,
-                      border: '1px solid var(--border-subtle)'
-                    }}
-                  >
-                    <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 600 }}>Timer Duration</div>
-                    <div style={{ fontSize: '1rem', fontWeight: 800, color: '#0284c7', fontFamily: 'Outfit' }}>
-                      24 Minutes Total
-                    </div>
-                  </div>
-
-                  <div
-                    style={{
-                      background: '#f8fafc',
-                      padding: '10px 14px',
-                      borderRadius: 12,
-                      border: '1px solid var(--border-subtle)'
-                    }}
-                  >
-                    <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 600 }}>Part Structure</div>
-                    <div style={{ fontSize: '1rem', fontWeight: 800, color: 'var(--text-main)', fontFamily: 'Outfit' }}>
-                      2 Parts (20 + 20 Qs)
-                    </div>
-                  </div>
-
-                  <div
-                    style={{
-                      background: '#f8fafc',
-                      padding: '10px 14px',
-                      borderRadius: 12,
-                      border: '1px solid var(--border-subtle)'
-                    }}
-                  >
-                    <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 600 }}>Part Transition</div>
-                    <div style={{ fontSize: '0.92rem', fontWeight: 700, color: '#059669', display: 'flex', alignItems: 'center', gap: 4 }}>
-                      <CheckCircle2 size={13} /> Submit P1 to open P2
-                    </div>
-                  </div>
-
-                  <div
-                    style={{
-                      background: '#f8fafc',
-                      padding: '10px 14px',
-                      borderRadius: 12,
-                      border: '1px solid var(--border-subtle)'
-                    }}
-                  >
-                    <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 600 }}>Negative Marking</div>
-                    <div style={{ fontSize: '1rem', fontWeight: 800, color: '#e11d48', fontFamily: 'Outfit' }}>
-                      -0.25 Marks
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Action Button */}
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  padding: '12px 18px',
-                  borderRadius: 12,
-                  background: 'linear-gradient(135deg, #0284c7, #0369a1)',
-                  fontWeight: 700,
-                  fontSize: '0.92rem',
-                  color: '#ffffff',
-                  boxShadow: '0 4px 14px rgba(2, 132, 199, 0.3)'
-                }}
-              >
-                <span>View Sectional Mocks ({sectionalMocks.length})</span>
-                <ArrowRight size={18} />
-              </div>
-            </Link>
+                  {content}
+                </button>
+              );
+            })}
           </div>
         </div>
       </section>
