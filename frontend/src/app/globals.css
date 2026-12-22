@@ -1478,3 +1478,314 @@ progress.loading-spinner:indeterminate {
   color: var(--text-muted);
   line-height: 1.5;
 }
+
+/* ==========================================
+   Submit Mock Paper (URL or Answer Key PDF)
+   ========================================== */
+.section-heading h2.submit-mock-heading {
+  color: #4f46e5;
+  background: linear-gradient(135deg, #4f46e5 0%, #0284c7 52%, #059669 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.submit-mock-card {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+}
+
+.submit-mock-card::before {
+  content: '';
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: 0;
+  height: 4px;
+  background: linear-gradient(90deg, #4f46e5 0%, #0284c7 52%, #059669 100%);
+}
+
+.form-hint {
+  display: block;
+  color: var(--text-muted);
+  font-size: 0.82rem;
+  line-height: 1.45;
+}
+
+.form-field input[aria-invalid='true'],
+.form-field input:user-invalid {
+  border-color: #e11d48;
+  background-color: #fff1f2;
+}
+
+.submission-mode-fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.submission-mode-legend {
+  color: var(--text-main);
+  font-size: 0.88rem;
+  font-weight: 700;
+  padding: 0;
+  margin-block-end: 6px;
+}
+
+.submission-mode-group {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0;
+  padding: 6px;
+  border-radius: 14px;
+  background: #f1f5f9;
+  border: 1px solid var(--border-subtle);
+}
+
+.submission-mode-thumb {
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  left: 6px;
+  width: calc(50% - 6px);
+  border-radius: 10px;
+  background: #ffffff;
+  border: 1.5px solid rgba(79, 70, 229, 0.35);
+  box-shadow: 0 4px 12px rgba(79, 70, 229, 0.14);
+  pointer-events: none;
+  z-index: 0;
+  transform: translateX(0);
+  transition:
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 200ms ease,
+    box-shadow 200ms ease;
+}
+
+.submission-mode-thumb.is-pdf {
+  transform: translateX(100%);
+  border-color: rgba(5, 150, 105, 0.35);
+  box-shadow: 0 4px 12px rgba(5, 150, 105, 0.14);
+}
+
+@media (max-width: 520px) {
+  .submission-mode-group {
+    grid-template-columns: 1fr;
+  }
+
+  .submission-mode-thumb {
+    width: calc(100% - 12px);
+    height: calc(50% - 6px);
+    bottom: auto;
+  }
+
+  .submission-mode-thumb.is-pdf {
+    transform: translateY(100%);
+  }
+}
+
+.submission-mode-option {
+  position: relative;
+  z-index: 1;
+}
+
+/* Always visually hidden — never un-hides on focus/active so layout cannot shift during click */
+.submission-mode-radio,
+.pdf-file-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.submission-mode-label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: color 200ms ease;
+  user-select: none;
+}
+
+.submission-mode-label:hover {
+  color: var(--text-main);
+}
+
+.submission-mode-option.is-active.is-url .submission-mode-label {
+  color: #4f46e5;
+}
+
+.submission-mode-option.is-active.is-pdf .submission-mode-label {
+  color: #059669;
+}
+
+.submission-mode-radio:focus-visible + .submission-mode-label {
+  outline: 3px solid #4f46e5;
+  outline-offset: -2px;
+}
+
+.submission-mode-option.is-pdf .submission-mode-radio:focus-visible + .submission-mode-label {
+  outline-color: #059669;
+}
+
+@keyframes submissionPanelEnter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.submission-panel-enter {
+  animation: submissionPanelEnter 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .submission-mode-thumb,
+  .submission-mode-label {
+    transition: none;
+  }
+  .submission-panel-enter {
+    animation: none;
+  }
+}
+
+.pdf-dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 8px;
+  padding: 28px 20px;
+  border-radius: 14px;
+  border: 2px dashed rgba(5, 150, 105, 0.45);
+  background: linear-gradient(145deg, rgba(79, 70, 229, 0.03), rgba(5, 150, 105, 0.05));
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+
+.pdf-dropzone:hover,
+.pdf-dropzone.is-dragging {
+  border-color: #059669;
+  background: rgba(5, 150, 105, 0.08);
+  box-shadow: 0 0 0 3px rgba(5, 150, 105, 0.12);
+}
+
+.pdf-dropzone.is-invalid {
+  border-color: #e11d48;
+  background: #fff1f2;
+}
+
+.form-field:has(input[type='file']:focus-visible) .pdf-dropzone {
+  outline: 3px solid #059669;
+  outline-offset: 2px;
+}
+
+.pdf-dropzone-icon {
+  width: 52px;
+  height: 52px;
+  border-radius: 14px;
+  display: grid;
+  place-items: center;
+  background: rgba(5, 150, 105, 0.12);
+  color: #059669;
+}
+
+.pdf-dropzone-title {
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.pdf-dropzone-link {
+  color: #4f46e5;
+  text-decoration: underline;
+}
+
+.pdf-dropzone-sub {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.pdf-selected-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: rgba(5, 150, 105, 0.06);
+  border: 1.5px solid rgba(5, 150, 105, 0.35);
+}
+
+.pdf-selected-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  background: #ffffff;
+  border: 1px solid rgba(5, 150, 105, 0.25);
+  color: #059669;
+  flex-shrink: 0;
+}
+
+.pdf-selected-name {
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--text-main);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pdf-selected-meta {
+  font-size: 0.78rem;
+  color: #047857;
+  font-weight: 600;
+}
+
+.pdf-remove-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 12px;
+  min-height: 36px;
+  border-radius: 8px;
+  border: 1px solid rgba(225, 29, 72, 0.25);
+  background: #ffffff;
+  color: #be123c;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background var(--transition-fast);
+}
+
+.pdf-remove-btn:hover {
+  background: #fff1f2;
+}
+
+.pdf-remove-btn:focus-visible {
+  outline: 3px solid #e11d48;
+  outline-offset: 2px;
+}

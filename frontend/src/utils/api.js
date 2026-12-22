@@ -46,3 +46,32 @@ export async function fetchApi(endpoint, options = {}) {
     throw err;
   }
 }
+
+export async function fetchApiBlob(endpoint, options = {}) {
+  const token = typeof window !== 'undefined' ? localStorage.getItem('examvory_token') : null;
+  const headers = {
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...(options.headers || {})
+  };
+  const formattedEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
+
+  try {
+    const res = await fetch(`${activeBase}${formattedEndpoint}`, { ...options, headers });
+    if (!res.ok) {
+      const errorData = await res.json().catch(() => ({}));
+      const err = new Error(errorData.error || `Request failed with status ${res.status}`);
+      err.status = res.status;
+      throw err;
+    }
+    return await res.blob();
+  } catch (err) {
+    if (!IS_PROD && activeBase === API_BASE && (err.message.includes('Failed to fetch') || err.message.includes('fetch failed') || err.name === 'TypeError')) {
+      const fallbackRes = await fetch(`${FALLBACK_API}${formattedEndpoint}`, { ...options, headers });
+      if (fallbackRes.ok) {
+        activeBase = FALLBACK_API;
+        return await fallbackRes.blob();
+      }
+    }
+    throw err;
+  }
+}

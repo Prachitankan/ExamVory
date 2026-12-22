@@ -82,7 +82,7 @@ const CandidateAvatar = ({ name, avatar }) => (
 export default function TestSimulationPage() {
   const params = useParams();
   const router = useRouter();
-  const { user } = useAuth();
+  const { user, loading: authLoading, beginAuthTransition } = useAuth();
   const mockId = params.id;
 
   const [mock, setMock] = useState(null);
@@ -247,8 +247,22 @@ export default function TestSimulationPage() {
     }
   }, [result]);
 
-  // Load mock and questions
+  // Load mock and questions (requires login)
   useEffect(() => {
+    if (authLoading) return;
+    if (!user) {
+      exitFullScreen();
+      beginAuthTransition({
+        mode: 'auth_required',
+        targetPath: '/login',
+        message: 'Login required',
+        subMessage: 'Sign in or register to attempt this mock test',
+        waitingForReady: false
+      });
+      router.replace(`/login?next=${encodeURIComponent(`/test/${mockId}`)}`);
+      return;
+    }
+
     async function loadTest() {
       try {
         setLoading(true);
@@ -276,6 +290,18 @@ export default function TestSimulationPage() {
           setActiveSectionIndex(0);
         }
       } catch (err) {
+        if (err?.status === 401) {
+          exitFullScreen();
+          beginAuthTransition({
+            mode: 'auth_required',
+            targetPath: '/login',
+            message: 'Session expired',
+            subMessage: 'Please sign in again to attempt this mock test',
+            waitingForReady: false
+          });
+          router.replace(`/login?next=${encodeURIComponent(`/test/${mockId}`)}`);
+          return;
+        }
         console.error('Failed to load test:', err);
         setLoadError(
           err.data?.pendingReview
@@ -287,7 +313,7 @@ export default function TestSimulationPage() {
       }
     }
     loadTest();
-  }, [mockId]);
+  }, [mockId, user, authLoading, beginAuthTransition, router]);
 
   // Active section name
   const activeSectionName = useMemo(() => {

@@ -4,6 +4,18 @@ import React, { createContext, useContext, useState, useEffect, useCallback, use
 import { useRouter, usePathname } from 'next/navigation';
 import { fetchApi } from '../utils/api';
 
+export function getSafeNextPath(rawPath) {
+  if (!rawPath || typeof rawPath !== 'string') return null;
+  const trimmed = rawPath.trim();
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.includes('\\')) {
+    return null;
+  }
+  if (trimmed === '/login' || trimmed.startsWith('/login?') || trimmed.startsWith('/verify-email')) {
+    return null;
+  }
+  return trimmed;
+}
+
 function sanitizeStoredUser(u) {
   if (!u) return null;
   return {
@@ -149,20 +161,27 @@ export function AuthProvider({ children }) {
     setLoading(false);
   }, []);
 
-  const login = async (identifier, password) => {
+  const login = async (identifier, password, redirectTo = null) => {
     const data = await fetchApi('/auth/login', {
       method: 'POST',
       body: JSON.stringify({ identifier, password })
     });
 
     if (data && data.token && data.user) {
-      const targetPath = data.user.role === 'admin' ? '/admin' : '/dashboard';
+      const safeNext = getSafeNextPath(redirectTo);
+      const targetPath = safeNext || (data.user.role === 'admin' ? '/admin' : '/dashboard');
+      const targetPathname = targetPath.split('?')[0];
+      const waitsForData = targetPathname === '/dashboard' || targetPathname === '/admin';
       beginAuthTransition({
         mode: 'login',
-        targetPath,
-        message: targetPath === '/admin' ? 'Loading Admin Portal...' : 'Loading your dashboard...',
+        targetPath: targetPathname,
+        message: safeNext
+          ? 'Taking you back...'
+          : targetPathname === '/admin'
+          ? 'Loading Admin Portal...'
+          : 'Loading your dashboard...',
         subMessage: 'Please wait while we prepare your workspace',
-        waitingForReady: true
+        waitingForReady: waitsForData
       });
       const safeUser = sanitizeStoredUser(data.user);
       setUser(data.user);

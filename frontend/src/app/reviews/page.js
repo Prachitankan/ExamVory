@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import { useRouter } from 'next/navigation';
 import {
   Star,
   MessageSquare,
@@ -17,7 +18,8 @@ import { fetchApi } from '../../utils/api';
 import { useAuth } from '../../context/AuthContext';
 
 export default function ReviewsPage() {
-  const { user, openAuthModal } = useAuth();
+  const router = useRouter();
+  const { user, beginAuthTransition } = useAuth();
   const [reviews, setReviews] = useState([]);
   const [metrics, setMetrics] = useState({ totalReviews: 0, averageRating: 5.0, breakdown: { 5: 0, 4: 0, 3: 0, 2: 0, 1: 0 } });
   const [sort, setSort] = useState('newest');
@@ -51,6 +53,17 @@ export default function ReviewsPage() {
   };
 
   const handleOpenWriteModal = () => {
+    if (!user) {
+      beginAuthTransition({
+        mode: 'auth_required',
+        targetPath: '/login',
+        message: 'Login required',
+        subMessage: 'Sign in or register to post a review',
+        waitingForReady: false
+      });
+      router.replace('/login?next=%2Freviews');
+      return;
+    }
     setShowModal(true);
   };
 

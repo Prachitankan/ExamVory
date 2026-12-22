@@ -74,9 +74,9 @@ export const createReview = async (req, res) => {
     const newReview = await db.createReview({
       rating: Number(rating),
       comment: comment.trim(),
-      userName: userName?.trim() || 'Aspirant',
-      userRole: userRole?.trim() || 'Exam Aspirant',
-      examCategory: examCategory?.trim() || 'Government Exams'
+      userName: req.user?.name || userName?.trim() || 'Aspirant',
+      userRole: userRole?.trim() || req.user?.targetExam || 'Exam Aspirant',
+      examCategory: examCategory?.trim() || req.user?.targetExam || 'Government Exams'
     });
 
     return res.status(201).json({

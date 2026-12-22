@@ -145,6 +145,30 @@ export const authRateLimiter = (req, res, next) => {
   next();
 };
 
+const submissionRateLimitMap = new Map();
+const MAX_IP_SUBMISSIONS = 12;
+
+/**
+ * 2b. Per-IP Rate Limiter for Public Missing Paper Submissions (URL / PDF uploads)
+ */
+export const submissionRateLimiter = (req, res, next) => {
+  const now = Date.now();
+  const clientIp = req.ip || req.socket?.remoteAddress || 'unknown';
+  const ipKey = `ip:submission:${clientIp}`;
+  const ipStatus = consumeRateSlot(submissionRateLimitMap, ipKey, MAX_IP_SUBMISSIONS, now);
+
+  if (ipStatus.exceeded) {
+    res.setHeader('Retry-After', ipStatus.retryAfter);
+    return res.status(429).json({
+      error: `Too many paper submissions from this IP. Please wait ${ipStatus.retryAfter} seconds before trying again.`,
+      retryAfterSeconds: ipStatus.retryAfter,
+      referenceId: req.id
+    });
+  }
+
+  next();
+};
+
 /**
  * 3. Anti-Replay Timestamp Validator
  */

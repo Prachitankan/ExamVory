@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import {
   Star,
   MessageSquare,
@@ -22,7 +23,8 @@ import { useAuth } from '../context/AuthContext';
 import { DSSSB_EXAM_CATEGORIES } from '../utils/categories';
 
 export default function TestimonialsSection() {
-  const { user } = useAuth();
+  const router = useRouter();
+  const { user, beginAuthTransition } = useAuth();
 
   const [reviews, setReviews] = useState([]);
   const [metrics, setMetrics] = useState({
@@ -79,6 +81,17 @@ export default function TestimonialsSection() {
   }, [reviews, selectedStar]);
 
   const handleOpenModal = () => {
+    if (!user) {
+      beginAuthTransition({
+        mode: 'auth_required',
+        targetPath: '/login',
+        message: 'Login required',
+        subMessage: 'Sign in or register to post a review',
+        waitingForReady: false
+      });
+      router.replace('/login?next=%2F');
+      return;
+    }
     setErrorMsg('');
     setSuccessMsg('');
     if (user?.name) {

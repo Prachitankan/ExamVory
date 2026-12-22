@@ -18,6 +18,7 @@ import {
   Zap
 } from 'lucide-react';
 import { fetchApi } from '../../utils/api';
+import RequireAuth from '../../components/RequireAuth';
 
 export default function RankCalculatorPage() {
   const [url, setUrl] = useState('');
@@ -59,7 +60,11 @@ export default function RankCalculatorPage() {
   };
 
   return (
-    <div className="section">
+    <RequireAuth
+      message="Login required"
+      subMessage="Sign in or register to use the Rank & Marks Calculator"
+    >
+      <div className="section">
       <div className="container">
         {/* Header */}
         <div className="section-heading">
@@ -276,6 +281,7 @@ export default function RankCalculatorPage() {
           </div>
         )}
       </div>
-    </div>
+      </div>
+    </RequireAuth>
   );
 }

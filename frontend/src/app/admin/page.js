@@ -38,8 +38,9 @@ import {
   BookOpen
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { fetchApi } from '../../utils/api';
+import { fetchApi, fetchApiBlob } from '../../utils/api';
 import { DSSSB_EXAM_CATEGORIES } from '../../utils/categories';
+import SubmissionVerifyModal from '../../components/SubmissionVerifyModal';
 
 export default function AdminDashboardPage() {
   const router = useRouter();
@@ -125,13 +126,31 @@ export default function AdminDashboardPage() {
   // ==========================================
   // Submission Verification & Ingestion Handlers
   // ==========================================
-  const handleViewSubmission = async (sub) => {
+  const handleOpenSubmissionPdf = async (sub) => {
+    try {
+      const blob = await fetchApiBlob(`/submissions/${sub.id}/file`);
+      const blobUrl = URL.createObjectURL(blob);
+      window.open(blobUrl, '_blank', 'noopener,noreferrer');
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
+    } catch (err) {
+      setMsg({
+        text: err.message || 'Failed to open uploaded PDF file.',
+        type: 'error'
+      });
+    }
+  };
+
+  const handleViewSubmission = async (sub, shiftIndex = 0) => {
     setSelectedSubmission(sub);
     setSubmissionPreview(null);
     setLoadingPreview(true);
     try {
-      const data = await fetchApi(`/submissions/${sub.id}/preview`);
-      setSubmissionPreview(data.preview);
+      const query = shiftIndex > 0 ? `?shiftIndex=${encodeURIComponent(shiftIndex)}` : '';
+      const data = await fetchApi(`/submissions/${sub.id}/preview${query}`);
+      setSubmissionPreview({
+        ...data.preview,
+        redundancy: data.redundancy || data.preview?.redundancy
+      });
     } catch (err) {
       setSubmissionPreview({ error: err.message || 'Failed to analyze submission file' });
     } finally {
@@ -941,6 +960,7 @@ export default function AdminDashboardPage() {
                       return (
                         s.examTitle?.toLowerCase().includes(q) ||
                         s.paperUrl?.toLowerCase().includes(q) ||
+                        s.originalFileName?.toLowerCase().includes(q) ||
                         s.submittedBy?.toLowerCase().includes(q) ||
                         s.category?.toLowerCase().includes(q)
                       );
@@ -996,12 +1016,31 @@ export default function AdminDashboardPage() {
                                 >
                                   {sub.category || 'General'}
                                 </span>
+                                <span
+                                  style={{
+                                    fontSize: '0.72rem',
+                                    padding: '3px 8px',
+                                    borderRadius: 6,
+                                    fontWeight: 800,
+                                    background: sub.submissionType === 'PDF' ? 'rgba(5, 150, 105, 0.1)' : 'rgba(79, 70, 229, 0.08)',
+                                    color: sub.submissionType === 'PDF' ? '#047857' : '#4f46e5',
+                                    border: sub.submissionType === 'PDF' ? '1px solid rgba(5, 150, 105, 0.25)' : '1px solid rgba(79, 70, 229, 0.2)'
+                                  }}
+                                >
+                                  {sub.submissionType === 'PDF' ? 'PDF Upload' : 'URL Link'}
+                                </span>
                               </div>
 
                               <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: 6, display: 'flex', gap: 16, flexWrap: 'wrap' }}>
                                 <span><strong style={{ color: 'var(--text-main)' }}>Submitted by:</strong> {sub.submittedBy || 'Anonymous Aspirant'}</span>
                                 {sub.createdAt && (
                                   <span><strong style={{ color: 'var(--text-main)' }}>Date:</strong> {new Date(sub.createdAt).toLocaleDateString('en-GB')}</span>
+                                )}
+                                {sub.submissionType === 'PDF' && sub.originalFileName && (
+                                  <span>
+                                    <strong style={{ color: 'var(--text-main)' }}>File:</strong> {sub.originalFileName}
+                                    {sub.fileSizeBytes ? ` (${(sub.fileSizeBytes / (1024 * 1024)).toFixed(2)} MB)` : ''}
+                                  </span>
                                 )}
                               </div>
 
@@ -1012,9 +1051,20 @@ export default function AdminDashboardPage() {
                               )}
                             </div>
 
-                            {/* Paper URL direct link & actions */}
+                            {/* Paper URL direct link / PDF viewer & actions */}
                             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                              {sub.paperUrl && (
+                              {sub.submissionType === 'PDF' && sub.hasPdfFile ? (
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenSubmissionPdf(sub)}
+                                  className="btn btn-soft btn-sm"
+                                  style={{ fontSize: '0.76rem', padding: '6px 12px', gap: 5, fontWeight: 600 }}
+                                  title="Open uploaded answer key PDF in new tab"
+                                >
+                                  <FileText size={13} />
+                                  <span>View PDF</span>
+                                </button>
+                              ) : sub.paperUrl ? (
                                 <a
                                   href={sub.paperUrl}
                                   target="_blank"
@@ -1026,7 +1076,7 @@ export default function AdminDashboardPage() {
                                   <ExternalLink size={13} />
                                   <span>Open Raw Link</span>
                                 </a>
-                              )}
+                              ) : null}
 
                               <button
                                 onClick={() => handleViewSubmission(sub)}
@@ -1357,348 +1407,22 @@ export default function AdminDashboardPage() {
       {/* MODAL 4: VERIFY CANDIDATE PAPER SUBMISSION                */}
       {/* ========================================================= */}
       {selectedSubmission && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            background: 'rgba(15, 23, 42, 0.65)',
-            backdropFilter: 'blur(8px)',
-            zIndex: 1000,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: 16,
-            overflowY: 'auto'
+        <SubmissionVerifyModal
+          submission={selectedSubmission}
+          preview={submissionPreview}
+          loadingPreview={loadingPreview}
+          approving={approvingSubId === selectedSubmission.id}
+          rejecting={rejectingSubId === selectedSubmission.id}
+          onClose={() => {
+            setSelectedSubmission(null);
+            setSubmissionPreview(null);
           }}
-        >
-          <div
-            className="clay-card"
-            style={{
-              width: '100%',
-              maxWidth: 780,
-              maxHeight: '90vh',
-              overflowY: 'auto',
-              padding: '30px 28px',
-              borderRadius: 24,
-              border: '1px solid var(--border-subtle)',
-              background: 'var(--bg-surface)',
-              boxShadow: '0 25px 60px rgba(15, 23, 42, 0.25)'
-            }}
-          >
-            {/* Modal Header */}
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 20 }}>
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <ShieldCheck size={22} color="#059669" />
-                  <h3 style={{ margin: 0, fontSize: '1.25rem', color: 'var(--text-main)', fontWeight: 800, fontFamily: 'Outfit' }}>
-                    Verify Paper Submission
-                  </h3>
-                </div>
-                <p style={{ margin: '4px 0 0', color: 'var(--text-muted)', fontSize: '0.84rem' }}>
-                  Verify the official answer key data extracted from the candidate&apos;s link before approving.
-                </p>
-              </div>
-
-              <button
-                onClick={() => {
-                  setSelectedSubmission(null);
-                  setSubmissionPreview(null);
-                }}
-                className="btn btn-soft btn-sm"
-                style={{ padding: '6px 10px', borderRadius: 8, color: 'var(--text-muted)' }}
-              >
-                <X size={16} />
-              </button>
-            </div>
-
-            {/* Submission Raw Meta Strip */}
-            <div
-              style={{
-                padding: '14px 18px',
-                borderRadius: 12,
-                background: '#f8fafc',
-                border: '1px solid var(--border-subtle)',
-                marginBottom: 20,
-                display: 'grid',
-                gap: 8,
-                fontSize: '0.84rem'
-              }}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-                <div><span style={{ color: 'var(--text-muted)', fontWeight: 600 }}>Exam Title:</span> <strong style={{ color: 'var(--text-main)' }}>{selectedSubmission.examTitle}</strong></div>
-                <div><span style={{ color: 'var(--text-muted)', fontWeight: 600 }}>Submitted By:</span> <strong style={{ color: '#0284c7' }}>{selectedSubmission.submittedBy || 'Anonymous'}</strong></div>
-              </div>
-
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <span style={{ color: 'var(--text-muted)', fontWeight: 600 }}>Official URL:</span>
-                <a
-                  href={selectedSubmission.paperUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  style={{
-                    color: 'var(--primary)',
-                    fontWeight: 600,
-                    textDecoration: 'underline',
-                    wordBreak: 'break-all',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 4
-                  }}
-                >
-                  <span style={{ maxWidth: 450, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {selectedSubmission.paperUrl}
-                  </span>
-                  <ExternalLink size={12} />
-                </a>
-              </div>
-
-              {selectedSubmission.notes && (
-                <div style={{ fontSize: '0.78rem', color: 'var(--text-main)', fontStyle: 'italic', borderTop: '1px solid var(--border-subtle)', paddingTop: 6 }}>
-                  Notes: &quot;{selectedSubmission.notes}&quot;
-                </div>
-              )}
-            </div>
-
-            {/* Verification State: Loading */}
-            {loadingPreview && (
-              <div style={{ textAlign: 'center', padding: '40px 16px', background: '#f8fafc', borderRadius: 14, border: '1px dashed var(--border-subtle)' }}>
-                <RefreshCw size={32} className="spin-slow" color="var(--primary)" style={{ margin: '0 auto 14px' }} />
-                <div style={{ color: 'var(--text-main)', fontWeight: 800, fontSize: '0.98rem' }}>
-                  Scanning &amp; Verifying Official Paper Link...
-                </div>
-                <div style={{ color: 'var(--text-muted)', fontSize: '0.82rem', marginTop: 6, maxWidth: 460, margin: '6px auto 0' }}>
-                  Connecting to paper URL, extracting test date, shift, green-tick answer keys, comprehension passages, and diagram images...
-                </div>
-              </div>
-            )}
-
-            {/* Verification State: Error */}
-            {!loadingPreview && submissionPreview?.error && (
-              <div
-                style={{
-                  padding: '16px 20px',
-                  borderRadius: 12,
-                  background: 'rgba(239, 68, 68, 0.1)',
-                  border: '1px solid rgba(239, 68, 68, 0.25)',
-                  color: '#dc2626',
-                  marginBottom: 20
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, marginBottom: 4 }}>
-                  <AlertCircle size={16} color="#dc2626" />
-                  <span>Could Not Automatically Parse Document</span>
-                </div>
-                <div style={{ fontSize: '0.82rem', color: '#b91c1c' }}>
-                  {submissionPreview.error}
-                </div>
-                <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: 8 }}>
-                  You can open the raw link to check if it is active. If the URL is broken or invalid, click &quot;Reject &amp; Delete&quot;.
-                </div>
-              </div>
-            )}
-
-            {/* Verification State: Success Preview */}
-            {!loadingPreview && submissionPreview && !submissionPreview.error && (
-              <div style={{ display: 'grid', gap: 16 }}>
-                {/* Redundancy Notice if duplicate exists */}
-                {submissionPreview.redundancy?.isDuplicate && (
-                  <div
-                    style={{
-                      padding: '14px 18px',
-                      borderRadius: 12,
-                      background: 'rgba(217, 119, 6, 0.1)',
-                      border: '1px solid rgba(217, 119, 6, 0.25)',
-                      color: '#b45309'
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, fontSize: '0.88rem' }}>
-                      <AlertCircle size={16} color="#d97706" />
-                      <span>Existing Live Mock Found (Anti-Redundancy Protection Active)</span>
-                    </div>
-                    <div style={{ fontSize: '0.82rem', marginTop: 4, lineHeight: 1.4, color: '#92400e' }}>
-                      {submissionPreview.redundancy.reason}
-                    </div>
-                    <div style={{ fontSize: '0.78rem', marginTop: 6, color: '#78350f' }}>
-                      💡 Approving will safely link this submission to live mock &ldquo;<strong>{submissionPreview.redundancy.existingMock?.title}</strong>&rdquo; without adding a redundant duplicate test to the catalog.
-                    </div>
-                  </div>
-                )}
-
-                {/* Status Callout */}
-                <div
-                  style={{
-                    padding: '12px 16px',
-                    borderRadius: 10,
-                    background: 'rgba(5, 150, 105, 0.1)',
-                    border: '1px solid rgba(5, 150, 105, 0.25)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 10
-                  }}
-                >
-                  <CheckCircle2 size={18} color="#059669" />
-                  <div style={{ fontSize: '0.85rem', color: '#047857', fontWeight: 700 }}>
-                    Official Paper Verified! 100% of questions and green-tick answers parsed directly from the document.
-                  </div>
-                </div>
-
-                {/* Extracted Metadata Grid */}
-                <div
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-                    gap: 10
-                  }}
-                >
-                  <div style={{ padding: '12px', borderRadius: 10, background: '#f8fafc', border: '1px solid var(--border-subtle)' }}>
-                    <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 700 }}>Parsed Exam Name</div>
-                    <div style={{ fontSize: '0.9rem', color: 'var(--text-main)', fontWeight: 800, marginTop: 4 }}>{submissionPreview.examName}</div>
-                  </div>
-
-                  <div style={{ padding: '12px', borderRadius: 10, background: '#f8fafc', border: '1px solid var(--border-subtle)' }}>
-                    <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 700 }}>Date &amp; Shift</div>
-                    <div style={{ fontSize: '0.9rem', color: '#0284c7', fontWeight: 800, marginTop: 4 }}>
-                      {submissionPreview.examDate} — {submissionPreview.shift}
-                    </div>
-                  </div>
-
-                  <div style={{ padding: '12px', borderRadius: 10, background: '#f8fafc', border: '1px solid var(--border-subtle)' }}>
-                    <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 700 }}>Total Questions</div>
-                    <div style={{ fontSize: '0.9rem', color: '#059669', fontWeight: 800, marginTop: 4 }}>
-                      {submissionPreview.totalQuestions} Questions
-                    </div>
-                  </div>
-
-                  <div style={{ padding: '12px', borderRadius: 10, background: '#f8fafc', border: '1px solid var(--border-subtle)' }}>
-                    <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 700 }}>Target Category</div>
-                    <div style={{ fontSize: '0.9rem', color: '#d97706', fontWeight: 800, marginTop: 4 }}>
-                      {submissionPreview.category || selectedSubmission.category || 'ASO / General'}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Subsections List */}
-                {submissionPreview.sections && submissionPreview.sections.length > 0 && (
-                  <div style={{ padding: '12px', borderRadius: 10, background: '#f8fafc', border: '1px solid var(--border-subtle)' }}>
-                    <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', fontWeight: 700, marginBottom: 8 }}>
-                      Detected Subsections ({submissionPreview.sections.length}):
-                    </div>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                      {submissionPreview.sections.map((sec, idx) => (
-                        <span
-                          key={idx}
-                          style={{
-                            fontSize: '0.72rem',
-                            fontWeight: 700,
-                            padding: '3px 8px',
-                            borderRadius: 6,
-                            background: 'rgba(79, 70, 229, 0.08)',
-                            color: 'var(--primary)',
-                            border: '1px solid rgba(79, 70, 229, 0.25)'
-                          }}
-                        >
-                          {sec}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {/* Sample Question Preview */}
-                {submissionPreview.sampleQuestions && submissionPreview.sampleQuestions[0] && (
-                  <div style={{ padding: '14px', borderRadius: 10, background: '#f8fafc', border: '1px solid var(--border-subtle)' }}>
-                    <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700, textTransform: 'uppercase', marginBottom: 6 }}>
-                      Sample Extracted Question (Q.1 Quality Verification):
-                    </div>
-                    <div style={{ fontSize: '0.86rem', color: 'var(--text-main)', fontWeight: 700, marginBottom: 10 }}>
-                      {submissionPreview.sampleQuestions[0].statementOnly || submissionPreview.sampleQuestions[0].text}
-                    </div>
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 6 }}>
-                      {submissionPreview.sampleQuestions[0].options?.map((opt, oIdx) => {
-                        const isCorrect = oIdx === submissionPreview.sampleQuestions[0].correctOptionIndex;
-                        return (
-                          <div
-                            key={oIdx}
-                            style={{
-                              padding: '6px 10px',
-                              borderRadius: 6,
-                              fontSize: '0.78rem',
-                              background: isCorrect ? 'rgba(5, 150, 105, 0.12)' : '#ffffff',
-                              color: isCorrect ? '#047857' : 'var(--text-main)',
-                              border: isCorrect ? '1px solid rgba(5, 150, 105, 0.3)' : '1px solid var(--border-subtle)',
-                              fontWeight: isCorrect ? 800 : 500
-                            }}
-                          >
-                            {isCorrect ? '✓ ' : ''}{oIdx + 1}. {opt}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
-                {/* Explanation of Ingestion Logic */}
-                <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', background: '#f8fafc', padding: '10px 14px', borderRadius: 8, border: '1px solid var(--border-subtle)' }}>
-                  💡 <strong style={{ color: 'var(--text-main)' }}>Ingestion Rule:</strong> On approval, the platform will automatically build:
-                  <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
-                    <li><strong>1 Full Mock Test:</strong> 200 Questions, combined 120-minute timer, strict section locking.</li>
-                    <li><strong>5 Sectional Tests:</strong> 40 Questions each (20-20 subsections), combined 24-minute timer.</li>
-                    <li><strong>Dynamic Categorization:</strong> Added under <strong>{submissionPreview.category || selectedSubmission.category}</strong>. If new, its series card will be created dynamically.</li>
-                  </ul>
-                </div>
-              </div>
-            )}
-
-            {/* Modal Actions Footer */}
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 24, paddingTop: 16, borderTop: '1px solid var(--border-subtle)' }}>
-              <button
-                type="button"
-                onClick={() => handleRejectSubmission(selectedSubmission.id, selectedSubmission.examTitle)}
-                disabled={rejectingSubId === selectedSubmission.id}
-                className="btn btn-soft"
-                style={{
-                  color: '#dc2626',
-                  borderColor: 'rgba(239, 68, 68, 0.3)',
-                  gap: 6,
-                  fontWeight: 600
-                }}
-              >
-                <Trash2 size={14} />
-                <span>{rejectingSubId === selectedSubmission.id ? 'Removing...' : 'Reject & Delete'}</span>
-              </button>
-
-              <div style={{ display: 'flex', gap: 10 }}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedSubmission(null);
-                    setSubmissionPreview(null);
-                  }}
-                  className="btn btn-soft"
-                  style={{ fontWeight: 600 }}
-                >
-                  Close
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => handleApproveSubmission(selectedSubmission.id)}
-                  disabled={approvingSubId === selectedSubmission.id}
-                  className="btn btn-primary"
-                  style={{
-                    fontWeight: 700,
-                    gap: 6,
-                    background: 'linear-gradient(135deg, #059669, #10b981)',
-                    boxShadow: '0 4px 14px rgba(16, 185, 129, 0.3)'
-                  }}
-                >
-                  <CheckCircle2 size={16} />
-                  <span>{approvingSubId === selectedSubmission.id ? 'Publishing Mocks...' : 'Approve & Create Mocks'}</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
+          onApprove={handleApproveSubmission}
+          onReject={handleRejectSubmission}
+          onOpenPdf={handleOpenSubmissionPdf}
+          onPreviewUpdate={setSubmissionPreview}
+          onSwitchShift={(shiftIndex) => handleViewSubmission(selectedSubmission, shiftIndex)}
+        />
       )}
     </div>
   );

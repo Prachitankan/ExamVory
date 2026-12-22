@@ -19,7 +19,7 @@ import {
   RefreshCw,
   Loader2
 } from 'lucide-react';
-import { useAuth } from '../../context/AuthContext';
+import { useAuth, getSafeNextPath } from '../../context/AuthContext';
 import { ALL_EXAM_CATEGORIES } from '../../utils/categories';
 
 function LoginContent() {
@@ -27,6 +27,7 @@ function LoginContent() {
   const searchParams = useSearchParams();
   const { user, login, register, resendVerification, authTransition, beginAuthTransition } = useAuth();
 
+  const safeNextPath = getSafeNextPath(searchParams.get('next'));
   const initialTab = searchParams.get('tab') === 'register' ? 'register' : 'login';
   const [tab, setTab] = useState(initialTab); // 'login' | 'register'
 
@@ -56,17 +57,23 @@ function LoginContent() {
   // Auto redirect if already logged in (unless a transition is already underway)
   useEffect(() => {
     if (user && !authTransition) {
-      const targetPath = user.role === 'admin' ? '/admin' : '/dashboard';
+      const targetPath = safeNextPath || (user.role === 'admin' ? '/admin' : '/dashboard');
+      const targetPathname = targetPath.split('?')[0];
+      const waitsForData = targetPathname === '/dashboard' || targetPathname === '/admin';
       beginAuthTransition({
         mode: 'login',
-        targetPath,
-        message: targetPath === '/admin' ? 'Loading Admin Portal...' : 'Loading your dashboard...',
+        targetPath: targetPathname,
+        message: safeNextPath
+          ? 'Taking you back...'
+          : targetPathname === '/admin'
+          ? 'Loading Admin Portal...'
+          : 'Loading your dashboard...',
         subMessage: 'Please wait while we prepare your workspace',
-        waitingForReady: true
+        waitingForReady: waitsForData
       });
       router.replace(targetPath);
     }
-  }, [user, authTransition, beginAuthTransition, router]);
+  }, [user, authTransition, safeNextPath, beginAuthTransition, router]);
 
   // Resend cooldown timer
   useEffect(() => {
@@ -85,8 +92,8 @@ function LoginContent() {
     setLoading(true);
 
     try {
-      await login(identifier, password);
-      setSuccessMsg('Authentication successful! Directing to your dashboard...');
+      await login(identifier, password, safeNextPath);
+      setSuccessMsg(safeNextPath ? 'Authentication successful! Taking you back...' : 'Authentication successful! Directing to your dashboard...');
     } catch (err) {
       if (err.data?.requiresEmailVerification || err.message?.toLowerCase().includes('verified')) {
         setUnverifiedEmail(err.data?.email || identifier);
@@ -240,6 +247,8 @@ function LoginContent() {
           <p style={{ fontSize: '0.86rem', color: 'var(--text-muted)', margin: 0, lineHeight: 1.5 }}>
             {isVerificationSent
               ? 'We have sent a verification link to your email to complete registration.'
+              : safeNextPath
+              ? 'Please sign in or create an account to continue to that feature.'
               : tab === 'login'
               ? 'Access your mock shift series, live test rank, and daily streaks.'
               : 'Join 100% free authentic TCS iON CBT exam shift simulations.'}
