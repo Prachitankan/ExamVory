@@ -148,6 +148,15 @@ export async function sendVerificationEmail({ name, email, verificationLink, tok
       };
     }
   } else {
+    if (process.env.NODE_ENV === 'production') {
+      console.error('[SMTP Mailer] SMTP credentials (SMTP_USER / SMTP_PASS) are not configured in production.');
+      return {
+        success: false,
+        smtp: false,
+        notConfigured: true,
+        error: 'SMTP email service is not configured on the server.'
+      };
+    }
     console.log(`\nℹ️  [SMTP Mailer] SMTP credentials not set in .env (SMTP_USER / SMTP_PASS).`);
     console.log(`[SMTP Mailer] Simulated email dispatch logged below:`);
   }

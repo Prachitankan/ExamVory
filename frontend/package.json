@@ -7,7 +7,10 @@
     "dev:clean": "powershell -Command \"Remove-Item -Recurse -Force -ErrorAction SilentlyContinue .next\"; next dev -p 3000",
     "clean": "powershell -Command \"Remove-Item -Recurse -Force -ErrorAction SilentlyContinue .next\"",
     "build": "next build",
-    "start": "next start -p 3000"
+    "start": "next start"
+  },
+  "engines": {
+    "node": ">=18.18.0"
   },
   "dependencies": {
     "next": "^14.2.24",

@@ -98,7 +98,14 @@ export const register = async (req, res) => {
     });
 
     // 6. Build the verification link
-    const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:3000';
+    const rawFrontendUrl = (process.env.FRONTEND_URL || '').trim().replace(/\/+$/, '');
+    if (!rawFrontendUrl && process.env.NODE_ENV === 'production') {
+      console.error('[Auth] FRONTEND_URL is not configured in production; verification link cannot be generated.');
+      return res.status(503).json({
+        error: 'Email verification service is temporarily unavailable. Please contact support.'
+      });
+    }
+    const frontendUrl = rawFrontendUrl || 'http://localhost:3000';
     const verificationLink = `${frontendUrl}/verify-email?token=${verificationToken}&email=${encodeURIComponent(cleanEmail)}`;
 
     // 7. Dispatch verification email via SMTP
@@ -110,8 +117,10 @@ export const register = async (req, res) => {
     });
 
     let message = 'A verification link has been sent to your email address. Please click the link in your email to complete your registration.';
-    if (mailResult && !mailResult.success && mailResult.smtp) {
-      message = 'Registration initiated, but the verification email could not be delivered right now. Please contact support or try resending once SMTP email is configured.';
+    if (mailResult && !mailResult.success) {
+      message = mailResult.notConfigured
+        ? 'Registration initiated, but email delivery is not configured yet on the server. Please contact the administrator.'
+        : 'Registration initiated, but the verification email could not be delivered right now. Please contact support or try resending.';
     }
 
     return res.status(200).json({
@@ -318,7 +327,14 @@ export const resendVerificationLink = async (req, res) => {
       expiresAt
     });
 
-    const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:3000';
+    const rawFrontendUrl = (process.env.FRONTEND_URL || '').trim().replace(/\/+$/, '');
+    if (!rawFrontendUrl && process.env.NODE_ENV === 'production') {
+      console.error('[Auth] FRONTEND_URL is not configured in production; verification link cannot be generated.');
+      return res.status(503).json({
+        error: 'Email verification service is temporarily unavailable. Please contact support.'
+      });
+    }
+    const frontendUrl = rawFrontendUrl || 'http://localhost:3000';
     const verificationLink = `${frontendUrl}/verify-email?token=${token}&email=${encodeURIComponent(cleanEmail)}`;
 
     const mailResult = await sendVerificationEmail({
@@ -331,8 +347,10 @@ export const resendVerificationLink = async (req, res) => {
     logSecurityAudit('VERIFICATION_LINK_RESENT', { email: cleanEmail, ip: clientIp, status: 'SUCCESS' });
 
     let message = 'A fresh verification link has been sent to your email address.';
-    if (mailResult && !mailResult.success && mailResult.smtp) {
-      message = 'Verification email could not be delivered automatically. Please check SMTP configuration.';
+    if (mailResult && !mailResult.success) {
+      message = mailResult.notConfigured
+        ? 'Email delivery is not configured yet on the server. Please contact the administrator.'
+        : 'Verification email could not be delivered automatically. Please check SMTP configuration.';
     }
 
     return res.json({

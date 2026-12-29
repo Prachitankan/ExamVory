@@ -1,6 +1,16 @@
-export const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api';
+const RAW_API_BASE = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api').trim().replace(/\/+$/, '');
+export const API_BASE = RAW_API_BASE;
 const FALLBACK_API = 'http://localhost:5001/api';
 const IS_PROD = process.env.NODE_ENV === 'production';
+
+if (
+  IS_PROD &&
+  typeof window !== 'undefined' &&
+  /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?/i.test(API_BASE) &&
+  !/^(localhost|127\.0\.0\.1)$/i.test(window.location.hostname)
+) {
+  console.error('[Config] NEXT_PUBLIC_API_URL is pointing to localhost in production. Set NEXT_PUBLIC_API_URL to your live backend /api URL and rebuild.');
+}
 
 let activeBase = API_BASE;
 

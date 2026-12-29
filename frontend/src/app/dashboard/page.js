@@ -128,8 +128,7 @@ export default function CandidateDashboardPage() {
       <section
         style={{
           borderBottom: '1px solid var(--border-subtle)',
-          background: 'rgba(255, 255, 255, 0.52)',
-          backdropFilter: 'blur(14px)',
+          background: 'rgba(255, 255, 255, 0.92)',
           padding: '36px 0 28px 0'
         }}
       >

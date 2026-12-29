@@ -217,19 +217,7 @@ export default function AdminDashboardPage() {
     setActionLoading(true);
     setMsg({ text: '', type: '' });
     try {
-      const savedToken = localStorage.getItem('examvory_token');
-      const apiBase = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api';
-      const res = await fetch(`${apiBase}/admin/users/export/csv`, {
-        headers: {
-          Authorization: `Bearer ${savedToken}`
-        }
-      });
-
-      if (!res.ok) {
-        throw new Error('Failed to generate CSV export from backend.');
-      }
-
-      const blob = await res.blob();
+      const blob = await fetchApiBlob('/admin/users/export/csv');
       const downloadUrl = window.URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = downloadUrl;

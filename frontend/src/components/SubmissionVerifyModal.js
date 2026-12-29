@@ -1342,7 +1342,9 @@ export default function SubmissionVerifyModal({
                               : '1px solid #cbd5e1',
                             background: '#ffffff',
                             overflow: 'hidden',
-                            boxShadow: '0 2px 8px rgba(15, 23, 42, 0.04)'
+                            boxShadow: '0 2px 8px rgba(15, 23, 42, 0.04)',
+                            contentVisibility: 'auto',
+                            containIntrinsicSize: 'auto 220px'
                           }}
                         >
                           {/* Authentic CBT-style Question Header Bar */}

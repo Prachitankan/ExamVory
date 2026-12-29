@@ -10,7 +10,7 @@ import { ALL_EXAM_CATEGORIES } from '../utils/categories';
 
 const REVIEW_HUES = ['clay-white', 'clay-lavender', 'clay-peach', 'clay-cream', 'clay-teal'];
 
-export default function TestimonialsSection() {
+export default React.memo(function TestimonialsSection() {
   const router = useRouter();
   const { user, beginAuthTransition } = useAuth();
 
@@ -299,4 +299,4 @@ export default function TestimonialsSection() {
       )}
     </section>
   );
-}
+});

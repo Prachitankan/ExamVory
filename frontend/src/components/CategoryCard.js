@@ -8,7 +8,7 @@ import { getPatternSummary } from '../utils/patterns';
 
 const CLAY_CLASSES = ['clay-teal', 'clay-lavender', 'clay-pink', 'clay-ochre', 'clay-peach'];
 
-export default function CategoryCard({
+export default React.memo(function CategoryCard({
   category,
   mockCount = 0,
   loading = false,
@@ -126,4 +126,4 @@ export default function CategoryCard({
       {cardInner}
     </button>
   );
-}
+});

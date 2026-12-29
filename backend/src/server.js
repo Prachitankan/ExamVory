@@ -114,12 +114,17 @@ let retryCount = 0;
 const MAX_RETRIES = 3;
 
 function startServer(port) {
-  currentServer = app.listen(port, () => {
+  currentServer = app.listen(port, '0.0.0.0', () => {
     console.log(`===============================================`);
-    console.log(`🚀 Examvory Backend running on http://localhost:${port}`);
-    console.log(`📡 Health Check: http://localhost:${port}/api/health`);
-    console.log(`🛡️  Security Compliance: http://localhost:${port}/api/security/compliance`);
-    console.log(`🎯 Mock Tests Catalog: http://localhost:${port}/api/mocks`);
+    if (isProduction()) {
+      console.log(`🚀 Examvory Backend running in PRODUCTION mode on port ${port}`);
+      console.log(`📡 Health endpoint: /api/health`);
+    } else {
+      console.log(`🚀 Examvory Backend running on http://localhost:${port}`);
+      console.log(`📡 Health Check: http://localhost:${port}/api/health`);
+      console.log(`🛡️  Security Compliance: http://localhost:${port}/api/security/compliance`);
+      console.log(`🎯 Mock Tests Catalog: http://localhost:${port}/api/mocks`);
+    }
     console.log(`===============================================`);
   });
 

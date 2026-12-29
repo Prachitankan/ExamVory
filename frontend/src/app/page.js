@@ -8,6 +8,9 @@ import { ALL_EXAM_CATEGORIES, mockMatchesCategory } from '../utils/categories';
 import { resolvePatternForCategory, formatDurationShort } from '../utils/patterns';
 import CategoryCard from '../components/CategoryCard';
 import TestimonialsSection from '../components/TestimonialsSection';
+import HeroTypewriter from '../components/HeroTypewriter';
+import HeroArena from '../components/HeroArena';
+import SuccessStoriesCarousel from '../components/SuccessStoriesCarousel';
 
 const CLAY_CLASSES = ['clay-teal', 'clay-lavender', 'clay-pink', 'clay-ochre', 'clay-peach'];
 
@@ -82,17 +85,6 @@ function mockMatchesCategoryInGroup(mock, cat) {
   return mockMatchesCategory(mock, cat);
 }
 
-const TYPEWRITER_PHRASES = [
-  'High-Precision Mocks',
-  'Real Shift Papers',
-  'Bilingual CBT Drills',
-  'Instant Score Breakdowns',
-  'Sectional Speed Sprints',
-  'Official Exam Patterns',
-  'Verified Answer Keys',
-  'Safe-Score Analytics'
-];
-
 export default function HomePage() {
   const [mocks, setMocks] = useState([]);
   const [examPatterns, setExamPatterns] = useState([]);
@@ -102,11 +94,7 @@ export default function HomePage() {
   const [selectedExamKey, setSelectedExamKey] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [featuredVisible, setFeaturedVisible] = useState(5);
-  const [storyIndex, setStoryIndex] = useState(0);
-  const [storyPaused, setStoryPaused] = useState(false);
 
-  const [typedText, setTypedText] = useState(TYPEWRITER_PHRASES[0]);
-  const arenaRef = useRef(null);
   const allCatsDialogRef = useRef(null);
 
   useEffect(() => {
@@ -134,210 +122,6 @@ export default function HomePage() {
       active = false;
     };
   }, []);
-
-  // Typewriter animation (respects prefers-reduced-motion)
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      setTypedText(TYPEWRITER_PHRASES[0]);
-      return;
-    }
-    let pi = 0;
-    let ci = TYPEWRITER_PHRASES[0].length;
-    let deleting = true;
-    let timer = null;
-
-    const tick = () => {
-      const word = TYPEWRITER_PHRASES[pi];
-      if (!deleting) {
-        ci += 1;
-        setTypedText(word.slice(0, ci));
-        if (ci >= word.length) {
-          deleting = true;
-          timer = setTimeout(tick, 1550);
-          return;
-        }
-        timer = setTimeout(tick, 62 + Math.random() * 28);
-      } else {
-        ci -= 1;
-        setTypedText(word.slice(0, Math.max(0, ci)));
-        if (ci <= 0) {
-          deleting = false;
-          pi = (pi + 1) % TYPEWRITER_PHRASES.length;
-          timer = setTimeout(tick, 260);
-          return;
-        }
-        timer = setTimeout(tick, 34);
-      }
-    };
-    timer = setTimeout(tick, 1400);
-    return () => clearTimeout(timer);
-  }, []);
-
-  // Transparent cursor-reactive floating dark cards arena (slow, smooth physics)
-  useEffect(() => {
-    const arena = arenaRef.current;
-    if (!arena || typeof window === 'undefined') return;
-    const cards = Array.from(arena.querySelectorAll('[data-arena-card]'));
-    if (cards.length === 0) return;
-
-    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const pointer = { x: -9999, y: -9999, inside: false };
-    let bodies = [];
-    let aw = 0;
-    let ah = 0;
-    let rafId = 0;
-
-    const placeRandom = () => {
-      if (window.innerWidth <= 640) return;
-      const rect = arena.getBoundingClientRect();
-      aw = rect.width || 480;
-      ah = rect.height || 410;
-      const pad = 12;
-      bodies = [];
-      cards.forEach((el) => {
-        const w = el.offsetWidth || 190;
-        const h = el.offsetHeight || 128;
-        let x = pad;
-        let y = pad;
-        for (let tries = 0; tries < 60; tries++) {
-          const cx = pad + Math.random() * Math.max(10, aw - w - pad * 2);
-          const cy = pad + Math.random() * Math.max(10, ah - h - pad * 2);
-          const collides = bodies.some((b) => !(cx + w + 10 < b.x || cx > b.x + b.w + 10 || cy + h + 10 < b.y || cy > b.y + b.h + 10));
-          if (!collides || tries === 59) {
-            x = cx;
-            y = cy;
-            break;
-          }
-        }
-        const angle = Math.random() * Math.PI * 2;
-        const speed = 0.22 + Math.random() * 0.16;
-        bodies.push({ el, x, y, w, h, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, tilt: 0 });
-        el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
-      });
-    };
-
-    const onMove = (e) => {
-      const r = arena.getBoundingClientRect();
-      pointer.x = e.clientX - r.left;
-      pointer.y = e.clientY - r.top;
-      pointer.inside = true;
-    };
-    const onLeave = () => {
-      pointer.inside = false;
-    };
-
-    arena.addEventListener('pointermove', onMove);
-    arena.addEventListener('pointerleave', onLeave);
-    placeRandom();
-    window.addEventListener('resize', placeRandom);
-
-    if (!reduceMotion) {
-      let lastTime = performance.now();
-      const step = (now) => {
-        const dt = Math.min(2, Math.max(0.4, (now - lastTime) / 16.667));
-        lastTime = now;
-
-        if (window.innerWidth > 640 && bodies.length > 0) {
-          const pad = 12;
-          const rect = arena.getBoundingClientRect();
-          if (rect.width > 100 && rect.height > 100) {
-            aw = rect.width;
-            ah = rect.height;
-          }
-
-          for (const b of bodies) {
-            b.x += b.vx * dt;
-            b.y += b.vy * dt;
-
-            if (pointer.inside) {
-              const cx = b.x + b.w / 2;
-              const cy = b.y + b.h / 2;
-              const safeDist = Math.hypot(b.w, b.h) / 2 + 32;
-              const dx = cx - pointer.x;
-              const dy = cy - pointer.y;
-              const dist = Math.hypot(dx, dy) || 0.001;
-              if (dist < safeDist) {
-                const nx = dx / dist;
-                const ny = dy / dist;
-                const push = (safeDist - dist) * 0.032;
-                b.x += nx * push * 0.22 * dt;
-                b.y += ny * push * 0.22 * dt;
-                b.vx += nx * 0.042 * dt;
-                b.vy += ny * 0.042 * dt;
-              }
-            }
-
-            const spd = Math.hypot(b.vx, b.vy);
-            if (spd > 0.85) {
-              b.vx = (b.vx / spd) * 0.85;
-              b.vy = (b.vy / spd) * 0.85;
-            } else if (spd > 0.42) {
-              const damp = Math.pow(0.94, dt);
-              b.vx *= damp;
-              b.vy *= damp;
-            } else if (spd < 0.18 && spd > 0.001) {
-              const lift = Math.pow(1.015, dt);
-              b.vx *= lift;
-              b.vy *= lift;
-            }
-
-            if (b.x < pad) { b.x = pad; b.vx = Math.abs(b.vx) * 0.88; }
-            if (b.x + b.w > aw - pad) { b.x = aw - pad - b.w; b.vx = -Math.abs(b.vx) * 0.88; }
-            if (b.y < pad) { b.y = pad; b.vy = Math.abs(b.vy) * 0.88; }
-            if (b.y + b.h > ah - pad) { b.y = ah - pad - b.h; b.vy = -Math.abs(b.vy) * 0.88; }
-          }
-
-          for (let i = 0; i < bodies.length; i++) {
-            for (let j = i + 1; j < bodies.length; j++) {
-              const a = bodies[i];
-              const b = bodies[j];
-              const ox = Math.min(a.x + a.w + 10, b.x + b.w + 10) - Math.max(a.x - 10, b.x - 10);
-              const oy = Math.min(a.y + a.h + 10, b.y + b.h + 10) - Math.max(a.y - 10, b.y - 10);
-              if (ox > 0 && oy > 0) {
-                if (ox < oy) {
-                  const dir = a.x + a.w / 2 < b.x + b.w / 2 ? -1 : 1;
-                  a.x += dir * (ox * 0.28);
-                  b.x -= dir * (ox * 0.28);
-                  const tmp = a.vx; a.vx = b.vx * 0.92; b.vx = tmp * 0.92;
-                } else {
-                  const dir = a.y + a.h / 2 < b.y + b.h / 2 ? -1 : 1;
-                  a.y += dir * (oy * 0.28);
-                  b.y -= dir * (oy * 0.28);
-                  const tmp = a.vy; a.vy = b.vy * 0.92; b.vy = tmp * 0.92;
-                }
-              }
-            }
-          }
-
-          for (const b of bodies) {
-            const targetTilt = Math.max(-2.6, Math.min(2.6, b.vx * 1.1));
-            b.tilt += (targetTilt - b.tilt) * Math.min(1, 0.08 * dt);
-            b.el.style.transform = `translate3d(${b.x.toFixed(1)}px, ${b.y.toFixed(1)}px, 0) rotate(${b.tilt.toFixed(2)}deg)`;
-          }
-        }
-        rafId = requestAnimationFrame(step);
-      };
-      rafId = requestAnimationFrame(step);
-    }
-
-    return () => {
-      cancelAnimationFrame(rafId);
-      arena.removeEventListener('pointermove', onMove);
-      arena.removeEventListener('pointerleave', onLeave);
-      window.removeEventListener('resize', placeRandom);
-    };
-  }, []);
-
-  // Auto-advance Success Stories carousel
-  useEffect(() => {
-    if (stories.length <= 1 || storyPaused) return;
-    if (typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    const t = setInterval(() => {
-      setStoryIndex((prev) => (prev + 1) % stories.length);
-    }, 4200);
-    return () => clearInterval(t);
-  }, [stories.length, storyPaused]);
 
   // Accessible outside-click dismiss for View All Categories dialog
   useEffect(() => {
@@ -546,10 +330,7 @@ export default function HomePage() {
           <div className="hero-copy">
             <h1>
               Master Real Exam Shifts with <br />
-              <span className="hero-highlight">
-                <span>{typedText}</span>
-                <span className="type-caret" aria-hidden="true" />
-              </span>
+              <HeroTypewriter />
             </h1>
             <p className="lead">
               Practice authentic previous year question papers with real exam timers, strict section sequencing, bilingual English &amp; Hindi views, and instant score analytics.
@@ -561,28 +342,7 @@ export default function HomePage() {
             </div>
           </div>
 
-          <div className="hero-arena" ref={arenaRef} aria-label="Platform highlights">
-            <div className="arena-card tone-teal" data-arena-card="">
-              <span className="clay-mini-ui">Live Timer</span>
-              <div className="arena-val">120 Min</div>
-              <div className="arena-desc">Full-length CBT shifts with auto-exit fullscreen on submit</div>
-            </div>
-            <div className="arena-card tone-pink" data-arena-card="">
-              <span className="clay-mini-ui">Speed Drills</span>
-              <div className="arena-val">20–25 Qs</div>
-              <div className="arena-desc">Focused sectional sprints mapped to live exam patterns</div>
-            </div>
-            <div className="arena-card tone-lavender" data-arena-card="">
-              <span className="clay-mini-ui">Real Rules</span>
-              <div className="arena-val">Full + Sec</div>
-              <div className="arena-desc">Admin-configured patterns synced directly to exam cards</div>
-            </div>
-            <div className="arena-card tone-ochre" data-arena-card="">
-              <span className="clay-mini-ui">Bilingual</span>
-              <div className="arena-val">EN / हिन्दी</div>
-              <div className="arena-desc">Switch language live inside the exam interface</div>
-            </div>
-          </div>
+          <HeroArena />
         </div>
       </section>
 
@@ -938,115 +698,7 @@ export default function HomePage() {
             <p className="lead" style={{ margin: '0 auto' }}>Proven mock routines and verified ranks from selected candidates.</p>
           </div>
 
-          {stories.length === 0 ? (
-            <div className="clay-card" style={{ maxWidth: 680, margin: '0 auto', textAlign: 'center', padding: '32px 24px' }}>
-              <h3 style={{ marginBottom: 6 }}>No Success Stories Published Yet</h3>
-              <p style={{ marginBottom: 14, fontSize: '0.92rem' }}>
-                Verified candidate journeys will rotate here once published in the database.
-              </p>
-              <Link href="/stories" className="btn btn-outline btn-sm">Open Success Stories Page</Link>
-            </div>
-          ) : (
-            <div
-              onMouseEnter={() => setStoryPaused(true)}
-              onMouseLeave={() => setStoryPaused(false)}
-              onFocus={() => setStoryPaused(true)}
-              onBlur={() => setStoryPaused(false)}
-            >
-              <div className="story-stage">
-                {stories.map((s, idx) => {
-                  const total = stories.length;
-                  const prev = (storyIndex - 1 + total) % total;
-                  const next = (storyIndex + 1) % total;
-                  let posClass = '';
-                  if (idx === storyIndex) posClass = 'is-center';
-                  else if (total > 1 && idx === prev) posClass = 'is-prev';
-                  else if (total > 1 && idx === next) posClass = 'is-next';
-
-                  return (
-                    <article
-                      key={s.id || idx}
-                      className={`story-slide ${posClass}`}
-                      aria-hidden={idx !== storyIndex}
-                      onClick={() => { if (idx !== storyIndex) setStoryIndex(idx); }}
-                    >
-                      <div className="story-photo-wrap">
-                        <div className="story-photo-frame">
-                          {s.photoUrl ? (
-                            <img src={s.photoUrl} alt={s.candidateName} className="story-photo-avatar" />
-                          ) : (
-                            <div className="story-photo-avatar" aria-hidden="true">
-                              {s.avatar || (s.candidateName ? s.candidateName.slice(0, 2).toUpperCase() : 'CD')}
-                            </div>
-                          )}
-                        </div>
-                        <div>
-                          <div style={{ fontFamily: 'var(--font-display)', fontSize: '1.1rem', fontWeight: 700, color: 'var(--ink)' }}>
-                            {s.candidateName}
-                          </div>
-                          <div style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--sap-deep)' }}>
-                            {s.designation || s.examName}
-                          </div>
-                        </div>
-                      </div>
-
-                      <div style={{ display: 'grid', gap: 10 }}>
-                        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                          {s.rank && <span className="chip is-blue">{s.rank}</span>}
-                          {s.score && <span className="chip is-ok">{s.score}</span>}
-                        </div>
-                        <div style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--ink-meta)' }}>
-                          {s.examName}{s.year ? ` · ${s.year}` : ''}
-                        </div>
-                        <p style={{ fontSize: '0.94rem', lineHeight: 1.55, color: 'var(--ink-body)', margin: 0 }}>
-                          &ldquo;{s.strategy}&rdquo;
-                        </p>
-                        {Array.isArray(s.keyAdvice) && s.keyAdvice.length > 0 && (
-                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                            {s.keyAdvice.slice(0, 3).map((tip, ti) => (
-                              <span key={ti} className="chip">{tip}</span>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    </article>
-                  );
-                })}
-              </div>
-
-              {stories.length > 1 && (
-                <div className="story-controls">
-                  <button
-                    type="button"
-                    className="story-nav-btn"
-                    aria-label="Previous story"
-                    onClick={() => setStoryIndex((prev) => (prev - 1 + stories.length) % stories.length)}
-                  >
-                    ←
-                  </button>
-                  <div className="story-dots" role="tablist" aria-label="Success stories">
-                    {stories.map((s, i) => (
-                      <button
-                        key={s.id || i}
-                        type="button"
-                        aria-label={`Show ${s.candidateName}`}
-                        className={`story-dot${i === storyIndex ? ' is-active' : ''}`}
-                        onClick={() => setStoryIndex(i)}
-                      />
-                    ))}
-                  </div>
-                  <button
-                    type="button"
-                    className="story-nav-btn"
-                    aria-label="Next story"
-                    onClick={() => setStoryIndex((prev) => (prev + 1) % stories.length)}
-                  >
-                    →
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
+          <SuccessStoriesCarousel stories={stories} />
         </div>
       </section>
 
