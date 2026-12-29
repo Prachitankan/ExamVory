@@ -47,6 +47,23 @@ export function deriveExamGroup(category = '') {
   if (c.includes('IBPS') || c.includes('SBI') || c.includes('BANK')) return 'BANKING';
   if (c.includes('UPSC') || c.includes('PSC') || c.includes('PCS')) return 'STATE_PSC';
   if (c.includes('DSSSB')) return 'DSSSB';
+  if (
+    /\b(TGT|PGT|PRT|ASO|DASS|WARDER|MATRON|PATWARI)\b/.test(c) ||
+    c.includes('TRAINED GRADUATE TEACHER') ||
+    c.includes('POST GRADUATE TEACHER') ||
+    c.includes('ASSISTANT SECTION OFFICER') ||
+    c.includes('PRIMARY TEACHER') ||
+    c.includes('NURSERY TEACHER') ||
+    c.includes('JUNIOR ASSISTANT') ||
+    c.includes('HEAD CLERK') ||
+    c.includes('SPECIAL EDUCATION') ||
+    c.includes('STATISTICAL ASSISTANT') ||
+    c.includes('WELFARE OFFICER') ||
+    c.includes('NURSING OFFICER') ||
+    c.includes('PHARMACIST')
+  ) {
+    return 'DSSSB';
+  }
   return 'OTHER';
 }
 
@@ -311,6 +328,7 @@ export function parseDigiAlmHtml(content) {
         options.push(`Option ${options.length + 1}`);
       }
 
+      const hasAnswerKey = correctOptIdx >= 0;
       if (correctOptIdx < 0) {
         correctOptIdx = chosenOption !== null ? chosenOption : 0;
       }
@@ -335,6 +353,7 @@ export function parseDigiAlmHtml(content) {
         options: options.slice(0, 4),
         correctOptionIndex: correctOptIdx,
         correctOptionText: options[correctOptIdx],
+        hasAnswerKey,
         questionId,
         chosenOption,
         marks: 1,

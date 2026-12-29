@@ -172,24 +172,20 @@ function VerifyEmailContent() {
           >
             <div
               style={{
-                width: 52,
-                height: 52,
-                borderRadius: '50%',
-                overflow: 'hidden',
-                background: '#e0e7ff',
-                border: '2px solid rgba(79, 70, 229, 0.3)',
+                width: 58,
+                height: 58,
                 display: 'inline-flex',
                 alignItems: 'center',
-                justifyContent: 'center',
-                boxShadow: '0 2px 10px rgba(79, 70, 229, 0.2)'
+                justifyContent: 'center'
               }}
             >
               <img
-                src="/logo.png"
+                src="/exam-aura-mark.png"
                 alt="Examvory Logo"
-                width={52}
-                height={52}
-                style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                width={58}
+                height={58}
+                className="brand-mark-img"
+                style={{ width: 58, height: 58 }}
               />
             </div>
           </Link>

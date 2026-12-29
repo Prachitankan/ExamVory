@@ -158,12 +158,14 @@ export default function AdminDashboardPage() {
     }
   };
 
-  const handleApproveSubmission = async (subId) => {
+  const handleApproveSubmission = async (subId, approvalOptions = null) => {
     setApprovingSubId(subId);
     try {
-      const res = await fetchApi(`/submissions/${subId}/approve`, {
-        method: 'POST'
-      });
+      const fetchOpts = { method: 'POST' };
+      if (approvalOptions && typeof approvalOptions === 'object') {
+        fetchOpts.body = JSON.stringify(approvalOptions);
+      }
+      const res = await fetchApi(`/submissions/${subId}/approve`, fetchOpts);
       setMsg({
         text: res.message || 'Submission approved! Mocks created and published successfully.',
         type: 'success'

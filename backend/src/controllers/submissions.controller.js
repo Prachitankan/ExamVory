@@ -10,7 +10,7 @@ import {
   buildMockModels,
   buildMockModelsForMultiShift
 } from '../utils/pdfParser.js';
-import { normalizeCanonicalUrl } from '../utils/deduplication.js';
+import { normalizeCanonicalUrl, extractQuestionSignatures } from '../utils/deduplication.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -162,7 +162,7 @@ export const downloadSubmissionFile = async (req, res) => {
 export const createSubmission = async (req, res) => {
   let savedFileName = '';
   try {
-    const { examTitle, paperUrl, category, submittedBy, notes, submissionType } = req.body || {};
+    const { examTitle, examGroup, paperUrl, category, submittedBy, notes, submissionType } = req.body || {};
     const uploadedFile = req.file || null;
 
     const trimmedTitle = String(examTitle || '').trim();
@@ -176,7 +176,14 @@ export const createSubmission = async (req, res) => {
       });
     }
 
-    const safeCategory = category && typeof category === 'string' && category.trim() ? category.trim() : 'General';
+    const safeExamGroup =
+      examGroup && typeof examGroup === 'string' && examGroup.trim()
+        ? examGroup.trim().slice(0, 60)
+        : '';
+    const safeCategory =
+      category && typeof category === 'string' && category.trim()
+        ? category.trim().slice(0, 80)
+        : 'General';
     const safeSubmittedBy =
       req.user?.name ||
       req.user?.email ||
@@ -230,6 +237,7 @@ export const createSubmission = async (req, res) => {
         fileSizeBytes: uploadedFile.size || uploadedFile.buffer.length,
         fileMimeType: 'application/pdf',
         fileHash,
+        examGroup: safeExamGroup,
         category: safeCategory,
         submittedBy: safeSubmittedBy,
         notes: safeNotes,
@@ -278,6 +286,7 @@ export const createSubmission = async (req, res) => {
       examName: trimmedTitle,
       submissionType: 'URL',
       paperUrl: trimmedUrl,
+      examGroup: safeExamGroup,
       category: safeCategory,
       submittedBy: safeSubmittedBy,
       notes: safeNotes,
@@ -422,6 +431,113 @@ function summarizeSectionsWithCounts(questions, sectionOrder = []) {
     if (q.isEdited) entry.editedCount += 1;
   });
   return Array.from(map.values());
+}
+
+function slugifySectionKey(value) {
+  return String(value || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '') || 'section';
+}
+
+function sanitizeSectionalPlan(rawPlan) {
+  if (rawPlan === undefined || rawPlan === null) return null;
+  if (!Array.isArray(rawPlan)) return [];
+  const cleaned = [];
+  for (const item of rawPlan) {
+    if (!item || typeof item !== 'object') continue;
+    const rawSources = Array.isArray(item.sourceSections)
+      ? item.sourceSections
+      : typeof item.section === 'string'
+        ? [item.section]
+        : [];
+    const seen = new Set();
+    const sourceSections = [];
+    for (const s of rawSources) {
+      const val = String(s || '').trim().slice(0, 120);
+      if (val && !seen.has(val)) {
+        seen.add(val);
+        sourceSections.push(val);
+      }
+    }
+    if (sourceSections.length === 0) continue;
+    const rawName = String(item.name || '').trim().slice(0, 120);
+    const name = rawName || sourceSections.join(' + ').slice(0, 120);
+    cleaned.push({ name, sourceSections });
+  }
+  return cleaned;
+}
+
+/**
+ * Builds custom sectional mocks strictly from the provided baseFullMock without mutating it.
+ */
+function buildSectionalMocksFromPlan(baseFullMock, sanitizedPlan, { linkParent = true } = {}) {
+  const sourceQuestions = Array.isArray(baseFullMock?.questions) ? baseFullMock.questions : [];
+  const totalPaperQs = Math.max(1, Number(baseFullMock?.totalQuestions) || sourceQuestions.length || 1);
+  const fullDuration = Number(baseFullMock?.durationMinutes) || 120;
+  const correctMarks = Number(baseFullMock?.markingScheme?.correct) || 1;
+  const negativeMarks = baseFullMock?.markingScheme?.incorrect !== undefined
+    ? Number(baseFullMock.markingScheme.incorrect)
+    : -0.25;
+  const usedSlugs = new Map();
+  const result = [];
+
+  for (const entry of sanitizedPlan) {
+    const allowedSet = new Set(entry.sourceSections);
+    const matched = sourceQuestions.filter((q) => allowedSet.has(String(q.section || 'General').trim() || 'General'));
+    if (matched.length === 0) continue;
+
+    const rawDuration = Math.round((fullDuration * matched.length) / totalPaperQs);
+    const secDuration = Math.max(5, rawDuration || 20);
+    const baseSlug = slugifySectionKey(entry.name);
+    const seenCount = usedSlugs.get(baseSlug) || 0;
+    usedSlugs.set(baseSlug, seenCount + 1);
+    const slotSuffix = seenCount === 0 ? baseSlug : `${baseSlug}-${seenCount + 1}`;
+
+    const copiedQuestions = matched.map((q, idx) => ({
+      ...q,
+      localQuestionNumber: idx + 1,
+      section: entry.name,
+      subject: entry.name,
+      marks: correctMarks,
+      negativeMarks: Math.abs(negativeMarks)
+    }));
+
+    result.push({
+      id: `mock_${crypto.randomUUID()}`,
+      title: `${baseFullMock.category} - ${entry.name} Sectional Test (${baseFullMock.shift} ${baseFullMock.examDate})`,
+      category: baseFullMock.category,
+      exam: baseFullMock.exam,
+      examYear: baseFullMock.examYear,
+      examDate: baseFullMock.examDate,
+      shift: baseFullMock.shift,
+      shiftTiming: baseFullMock.shiftTiming,
+      slotKey: `${baseFullMock.slotKey}__${slotSuffix}`,
+      fileHash: baseFullMock.fileHash || null,
+      sourceUrl: baseFullMock.sourceUrl || null,
+      questionSignatures: extractQuestionSignatures(copiedQuestions),
+      mockType: 'SECTIONAL',
+      durationMinutes: secDuration,
+      totalQuestions: copiedQuestions.length,
+      totalMarks: copiedQuestions.length * correctMarks,
+      markingScheme: baseFullMock.markingScheme,
+      sections: [entry.name],
+      sourceSections: entry.sourceSections,
+      parentMockId: linkParent ? baseFullMock.id : null,
+      rules: {
+        noSectionSwitch: true,
+        sectionalTimer: false,
+        timerMinutes: secDuration
+      },
+      isSolved: true,
+      status: 'PENDING_REVIEW',
+      isPublished: false,
+      isLive: false,
+      questions: copiedQuestions
+    });
+  }
+
+  return result;
 }
 
 /**
@@ -623,10 +739,48 @@ export const approveSubmission = async (req, res) => {
       return res.status(404).json({ error: 'Submission not found' });
     }
 
-    const { allowOverwrite, category: customCategory, examTitle, examDate, shift } = req.body || {};
+    const {
+      allowOverwrite,
+      category: customCategory,
+      examGroup: customExamGroup,
+      exam: customExam,
+      examTitle,
+      examDate,
+      shift,
+      createFullMock: rawCreateFullMock,
+      createSectionals: rawCreateSectionals,
+      sectionalPlan: rawSectionalPlan
+    } = req.body || {};
+
+    const createFullMock = rawCreateFullMock === undefined ? true : Boolean(rawCreateFullMock);
+    const createSectionals = rawCreateSectionals === undefined ? true : Boolean(rawCreateSectionals);
+    const sanitizedPlan = sanitizeSectionalPlan(rawSectionalPlan);
+
+    if (!createFullMock && !createSectionals) {
+      return res.status(400).json({
+        error: 'Please select at least Full Mock or Sectional Tests to approve.'
+      });
+    }
+
+    if (createSectionals && sanitizedPlan !== null && sanitizedPlan.length === 0) {
+      return res.status(400).json({
+        error: 'Please select at least one section for sectional tests, or uncheck Create Sectional Tests.'
+      });
+    }
+
     const parsedData = await parseSubmissionSource(sub);
     const overridesMap = sub.questionOverrides && typeof sub.questionOverrides === 'object' ? sub.questionOverrides : {};
     const adminIdentity = req.user?.email || req.user?.name || 'Admin';
+    const resolvedExam = String(customExamGroup || customExam || sub.examGroup || '').trim().slice(0, 60);
+    const resolvedCategory =
+      customCategory && typeof customCategory === 'string' && customCategory.trim()
+        ? customCategory.trim().slice(0, 80)
+        : sub.category &&
+          typeof sub.category === 'string' &&
+          sub.category.trim() &&
+          sub.category.trim().toLowerCase() !== 'general'
+          ? sub.category.trim().slice(0, 80)
+          : '';
 
     // Handle multi-shift compilation PDFs
     if (parsedData?.isMultiShift && Array.isArray(parsedData.shifts) && parsedData.shifts.length > 0) {
@@ -639,10 +793,31 @@ export const approveSubmission = async (req, res) => {
       };
       const overrides = {
         sourceUrl: sub.paperUrl || '',
-        ...(customCategory && typeof customCategory === 'string' ? { category: customCategory.trim() } : {})
+        ...(resolvedExam ? { exam: resolvedExam } : {}),
+        ...(resolvedCategory ? { category: resolvedCategory } : {})
       };
       const { allFullMocks, allSectionalMocks } = buildMockModelsForMultiShift(patchedMultiShift, overrides);
-      const allMocksToSave = [...allFullMocks, ...allSectionalMocks];
+      const finalFullMocks = createFullMock ? allFullMocks : [];
+      let finalSectionalMocks = [];
+      if (createSectionals) {
+        if (sanitizedPlan !== null) {
+          allFullMocks.forEach((fm) => {
+            finalSectionalMocks.push(...buildSectionalMocksFromPlan(fm, sanitizedPlan, { linkParent: createFullMock }));
+          });
+        } else {
+          finalSectionalMocks = allSectionalMocks.map((sm) => ({
+            ...sm,
+            parentMockId: createFullMock ? sm.parentMockId : null
+          }));
+        }
+      }
+      const allMocksToSave = [...finalFullMocks, ...finalSectionalMocks];
+
+      if (allMocksToSave.length === 0) {
+        return res.status(400).json({
+          error: 'No matching questions found for the selected sections.'
+        });
+      }
 
       await Promise.all(
         allMocksToSave.map(m =>
@@ -658,19 +833,21 @@ export const approveSubmission = async (req, res) => {
         )
       );
 
+      const primaryMock = finalFullMocks[0] || finalSectionalMocks[0];
       const updatedSub = await db.updateSubmissionStatus(id, 'Approved', {
         approvedAt: new Date(),
         generatedMockIds: allMocksToSave.map(m => m.id),
         examName: parsedData.examName || sub.examTitle,
-        category: allFullMocks[0]?.category || sub.category
+        examGroup: resolvedExam || primaryMock?.exam || sub.examGroup || '',
+        category: primaryMock?.category || sub.category
       });
 
       return res.json({
         success: true,
-        message: `Multi-shift PDF approved! Published ${allFullMocks.length} Full Mock(s) and ${allSectionalMocks.length} Sectional Mock(s).`,
-        category: allFullMocks[0]?.category || sub.category,
-        fullMock: allFullMocks[0] || null,
-        sectionalMocks: allSectionalMocks,
+        message: `Multi-shift PDF approved! Published ${finalFullMocks.length} Full Mock(s) and ${finalSectionalMocks.length} Sectional Mock(s).`,
+        category: primaryMock?.category || sub.category,
+        fullMock: finalFullMocks[0] || null,
+        sectionalMocks: finalSectionalMocks,
         submission: sanitizeSubmission(updatedSub)
       });
     }
@@ -684,9 +861,11 @@ export const approveSubmission = async (req, res) => {
     const patchedQuestions = applyQuestionOverridesToList(parsedData.questions || [], overridesMap, 0);
 
     // Build 1 Full Mock + Sectional Mocks with dynamic category resolution and admin edits applied
+    // Note: fullMock is NEVER modified by sectionalPlan renames/merges/filtering
     const overrides = {
       sourceUrl: sub.paperUrl || '',
-      ...(customCategory && typeof customCategory === 'string' ? { category: customCategory.trim() } : {}),
+      ...(resolvedExam ? { exam: resolvedExam } : {}),
+      ...(resolvedCategory ? { category: resolvedCategory } : {}),
       ...(examTitle && typeof examTitle === 'string' ? { examName: examTitle.trim() } : {}),
       ...(examDate && typeof examDate === 'string' ? { examDate: examDate.trim() } : {}),
       ...(shift && typeof shift === 'string' ? { shift: shift.trim() } : {})
@@ -694,43 +873,63 @@ export const approveSubmission = async (req, res) => {
 
     const { fullMock, sectionalMocks } = buildMockModels({ ...parsedData, questions: patchedQuestions }, overrides);
 
-    // Multi-tier Redundancy Check
-    const redundancy = await db.checkMockRedundancy(fullMock);
+    let finalSectionalMocks = [];
+    if (createSectionals) {
+      if (sanitizedPlan !== null) {
+        finalSectionalMocks = buildSectionalMocksFromPlan(fullMock, sanitizedPlan, { linkParent: createFullMock });
+      } else {
+        finalSectionalMocks = (sectionalMocks || []).map((sm) => ({
+          ...sm,
+          parentMockId: createFullMock ? sm.parentMockId : null
+        }));
+      }
+    }
 
-    if (redundancy.isDuplicate && !allowOverwrite) {
-      const existingMockId = redundancy.existingMock?.id || fullMock.id;
-      const updatedSub = await db.updateSubmissionStatus(id, 'Approved', {
-        approvedAt: new Date(),
-        generatedMockIds: [existingMockId],
-        examName: redundancy.existingMock?.title || fullMock.title,
-        category: redundancy.existingMock?.category || fullMock.category,
-        redundancyNote: redundancy.reason
-      });
-
-      return res.json({
-        success: true,
-        isDuplicateHandled: true,
-        message: `Submission approved! Linked to existing live mock "${redundancy.existingMock?.title || fullMock.title}" (duplicate mock creation avoided).`,
-        category: redundancy.existingMock?.category || fullMock.category,
-        fullMock: redundancy.existingMock || fullMock,
-        sectionalMocks: [],
-        submission: sanitizeSubmission(updatedSub)
+    if (!createFullMock && finalSectionalMocks.length === 0) {
+      return res.status(400).json({
+        error: 'No matching questions found for the selected sectional test(s).'
       });
     }
 
-    await db.saveMock({
-      ...fullMock,
-      status: 'PUBLISHED',
-      isPublished: true,
-      isLive: true,
-      verifiedAt: new Date(),
-      verifiedBy: adminIdentity,
-      sourceType: 'SUBMISSION'
-    });
+    // Multi-tier Redundancy Check applies when creating the Full Mock
+    if (createFullMock) {
+      const redundancy = await db.checkMockRedundancy(fullMock);
 
-    if (Array.isArray(sectionalMocks) && sectionalMocks.length > 0) {
+      if (redundancy.isDuplicate && !allowOverwrite) {
+        const existingMockId = redundancy.existingMock?.id || fullMock.id;
+        const updatedSub = await db.updateSubmissionStatus(id, 'Approved', {
+          approvedAt: new Date(),
+          generatedMockIds: [existingMockId],
+          examName: redundancy.existingMock?.title || fullMock.title,
+          category: redundancy.existingMock?.category || fullMock.category,
+          redundancyNote: redundancy.reason
+        });
+
+        return res.json({
+          success: true,
+          isDuplicateHandled: true,
+          message: `Submission approved! Linked to existing live mock "${redundancy.existingMock?.title || fullMock.title}" (duplicate mock creation avoided).`,
+          category: redundancy.existingMock?.category || fullMock.category,
+          fullMock: redundancy.existingMock || fullMock,
+          sectionalMocks: [],
+          submission: sanitizeSubmission(updatedSub)
+        });
+      }
+
+      await db.saveMock({
+        ...fullMock,
+        status: 'PUBLISHED',
+        isPublished: true,
+        isLive: true,
+        verifiedAt: new Date(),
+        verifiedBy: adminIdentity,
+        sourceType: 'SUBMISSION'
+      });
+    }
+
+    if (finalSectionalMocks.length > 0) {
       await Promise.all(
-        sectionalMocks.map(secMock =>
+        finalSectionalMocks.map(secMock =>
           db.saveMock({
             ...secMock,
             status: 'PUBLISHED',
@@ -744,7 +943,10 @@ export const approveSubmission = async (req, res) => {
       );
     }
 
-    const allGeneratedIds = [fullMock.id, ...(sectionalMocks || []).map(s => s.id)];
+    const allGeneratedIds = [
+      ...(createFullMock ? [fullMock.id] : []),
+      ...finalSectionalMocks.map(s => s.id)
+    ];
     const updatedSub = await db.updateSubmissionStatus(id, 'Approved', {
       approvedAt: new Date(),
       generatedMockIds: allGeneratedIds,
@@ -752,18 +954,28 @@ export const approveSubmission = async (req, res) => {
       category: fullMock.category
     });
 
+    const summaryParts = [];
+    if (createFullMock) {
+      summaryParts.push(`1 Full Mock (${fullMock.durationMinutes} min, ${fullMock.totalQuestions} Qs)`);
+    }
+    if (finalSectionalMocks.length > 0) {
+      summaryParts.push(`${finalSectionalMocks.length} Sectional Mock${finalSectionalMocks.length === 1 ? '' : 's'}`);
+    }
+
     return res.json({
       success: true,
-      message: `Submission approved! Successfully generated 1 Full Mock (${fullMock.durationMinutes} min, ${fullMock.totalQuestions} Qs) and ${sectionalMocks.length} Sectional Mocks under "${fullMock.category}".`,
+      message: `Submission approved! Successfully generated ${summaryParts.join(' and ')} under "${fullMock.category}".`,
       category: fullMock.category,
-      fullMock: {
-        id: fullMock.id,
-        title: fullMock.title,
-        durationMinutes: fullMock.durationMinutes,
-        totalQuestions: fullMock.totalQuestions,
-        category: fullMock.category
-      },
-      sectionalMocks: (sectionalMocks || []).map(s => ({
+      fullMock: createFullMock
+        ? {
+            id: fullMock.id,
+            title: fullMock.title,
+            durationMinutes: fullMock.durationMinutes,
+            totalQuestions: fullMock.totalQuestions,
+            category: fullMock.category
+          }
+        : null,
+      sectionalMocks: finalSectionalMocks.map(s => ({
         id: s.id,
         title: s.title,
         durationMinutes: s.durationMinutes,

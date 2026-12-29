@@ -206,24 +206,20 @@ function LoginContent() {
           >
             <div
               style={{
-                width: 46,
-                height: 46,
-                borderRadius: '50%',
-                overflow: 'hidden',
-                background: '#e0e7ff',
-                border: '2px solid rgba(79, 70, 229, 0.3)',
+                width: 56,
+                height: 56,
                 display: 'inline-flex',
                 alignItems: 'center',
-                justifyContent: 'center',
-                boxShadow: '0 2px 10px rgba(79, 70, 229, 0.2)'
+                justifyContent: 'center'
               }}
             >
               <img
-                src="/logo.png"
+                src="/exam-aura-mark.png"
                 alt="Examvory Logo"
-                width={46}
-                height={46}
-                style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                width={56}
+                height={56}
+                className="brand-mark-img"
+                style={{ width: 56, height: 56 }}
               />
             </div>
           </Link>

@@ -94,6 +94,7 @@ export default function AdminMockHandlePage() {
   // ==========================================================
   const pypFileInputRef = useRef(null);
   const [pypFile, setPypFile] = useState(null);
+  const [pypTargetExam, setPypTargetExam] = useState('');
   const [pypTargetCategory, setPypTargetCategory] = useState('');
   const [pypResult, setPypResult] = useState(null);
   const [showPypConfirmModal, setShowPypConfirmModal] = useState(false);
@@ -268,6 +269,9 @@ export default function AdminMockHandlePage() {
     try {
       const formData = new FormData();
       formData.append('pdf', pypFile);
+      if (pypTargetExam.trim()) {
+        formData.append('exam', pypTargetExam.trim());
+      }
       if (pypTargetCategory.trim()) {
         formData.append('category', pypTargetCategory.trim());
       }
@@ -876,25 +880,57 @@ export default function AdminMockHandlePage() {
                 </p>
               </div>
 
-              <div style={{ marginBottom: 20 }}>
-                <label style={{ fontSize: '0.86rem', fontWeight: 800, color: '#0f172a', display: 'block', marginBottom: 6 }}>
-                  Target Exam Category Override (Optional - Auto-detected from PDF if blank)
-                </label>
-                <input
-                  type="text"
-                  placeholder="e.g. SSC CGL (Combined Graduate Level) or leave blank to auto-detect"
-                  value={pypTargetCategory}
-                  onChange={(e) => setPypTargetCategory(e.target.value)}
-                  style={{
-                    width: '100%',
-                    padding: '10px 14px',
-                    borderRadius: 10,
-                    border: '1px solid var(--border-medium)',
-                    fontSize: '0.86rem',
-                    fontWeight: 600,
-                    background: '#ffffff'
-                  }}
-                />
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 14, marginBottom: 20 }}>
+                <div>
+                  <label style={{ fontSize: '0.86rem', fontWeight: 800, color: '#0f172a', display: 'block', marginBottom: 6 }}>
+                    Exam Name Override (Creates new Exam card if missing)
+                  </label>
+                  <input
+                    type="text"
+                    list="pyp-exam-suggestions"
+                    placeholder="e.g. DSSSB, SSC, Railways, Banking, CTET"
+                    value={pypTargetExam}
+                    onChange={(e) => setPypTargetExam(e.target.value)}
+                    maxLength={60}
+                    style={{
+                      width: '100%',
+                      padding: '10px 14px',
+                      borderRadius: 10,
+                      border: '1px solid var(--border-medium)',
+                      fontSize: '0.86rem',
+                      fontWeight: 600,
+                      background: '#ffffff'
+                    }}
+                  />
+                  <datalist id="pyp-exam-suggestions">
+                    <option value="DSSSB" />
+                    <option value="SSC" />
+                    <option value="RAILWAYS" />
+                    <option value="BANKING" />
+                    <option value="DRILLS" />
+                  </datalist>
+                </div>
+
+                <div>
+                  <label style={{ fontSize: '0.86rem', fontWeight: 800, color: '#0f172a', display: 'block', marginBottom: 6 }}>
+                    Target Sub-Category Override (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="e.g. ASO, TGT, SSC CGL (auto-detected if blank)"
+                    value={pypTargetCategory}
+                    onChange={(e) => setPypTargetCategory(e.target.value)}
+                    style={{
+                      width: '100%',
+                      padding: '10px 14px',
+                      borderRadius: 10,
+                      border: '1px solid var(--border-medium)',
+                      fontSize: '0.86rem',
+                      fontWeight: 600,
+                      background: '#ffffff'
+                    }}
+                  />
+                </div>
               </div>
 
               <div style={{ marginBottom: 26 }}>

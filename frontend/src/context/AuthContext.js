@@ -50,9 +50,6 @@ const AuthContext = createContext({
   logout: () => {},
   isAdmin: false,
   isCandidate: false,
-  isAuthModalOpen: false,
-  openAuthModal: () => {},
-  closeAuthModal: () => {},
   loading: true,
   authTransition: null,
   beginAuthTransition: () => {},
@@ -64,7 +61,6 @@ export function AuthProvider({ children }) {
   const pathname = usePathname();
   const [user, setUser] = useState(null);
   const [token, setToken] = useState(null);
-  const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [authTransition, setAuthTransition] = useState(null);
   const safetyTimerRef = useRef(null);
@@ -188,10 +184,7 @@ export function AuthProvider({ children }) {
       setToken(data.token);
       localStorage.setItem('examvory_token', data.token);
       localStorage.setItem('examvory_user', JSON.stringify(safeUser));
-      setIsAuthModalOpen(false);
       router.replace(targetPath);
-    } else {
-      setIsAuthModalOpen(false);
     }
     return data.user;
   };
@@ -235,7 +228,6 @@ export function AuthProvider({ children }) {
       subMessage: 'Redirecting to login & register page',
       waitingForReady: false
     });
-    setIsAuthModalOpen(false);
     setUser(null);
     setToken(null);
     if (typeof window !== 'undefined') {
@@ -245,9 +237,6 @@ export function AuthProvider({ children }) {
     }
     router.replace('/login');
   };
-
-  const openAuthModal = () => setIsAuthModalOpen(true);
-  const closeAuthModal = () => setIsAuthModalOpen(false);
 
   return (
     <AuthContext.Provider
@@ -261,9 +250,6 @@ export function AuthProvider({ children }) {
         logout,
         isAdmin: user?.role === 'admin',
         isCandidate: user?.role === 'candidate',
-        isAuthModalOpen,
-        openAuthModal,
-        closeAuthModal,
         loading,
         authTransition,
         beginAuthTransition,

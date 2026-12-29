@@ -1,235 +1,170 @@
 'use client';
 
-import React from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { ChevronDown, User, CheckSquare, ShieldCheck, LogOut } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import {
-  BookOpen,
-  Calculator,
-  PlusCircle,
-  ShieldCheck,
-  User,
-  LogOut,
-  Flame,
-  LayoutDashboard
-} from 'lucide-react';
 
 export default function Navbar() {
   const pathname = usePathname();
-  const { user, isAdmin, openAuthModal, logout } = useAuth();
+  const { user, isAdmin, logout } = useAuth();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuWrapRef = useRef(null);
 
-  // On test pages, header/navbar must NOT be visible
+  useEffect(() => {
+    setMenuOpen(false);
+  }, [pathname]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onOutside = (e) => {
+      if (menuWrapRef.current && !menuWrapRef.current.contains(e.target)) {
+        setMenuOpen(false);
+      }
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', onOutside);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onOutside);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [menuOpen]);
+
+  // Keep CBT simulator distraction-free
   if (pathname?.startsWith('/test/')) {
     return null;
   }
 
-  // Distinct nav links: Admin gets dedicated Mock Handle Page with student-only links removed.
-  // Student panel configuration is preserved 100%.
   const navItems = isAdmin
     ? [
-        { label: 'Mock Tests', href: '/admin/mocks', icon: BookOpen }
+        { label: 'Mock Tests', href: '/admin/mocks' },
+        { label: 'Admin Panel', href: '/admin' }
       ]
     : [
-        { label: 'Mock Tests', href: '/', icon: BookOpen },
-        { label: 'Rank Calculator', href: '/calculator', icon: Calculator },
-        { label: 'Missing Mock?', href: '/submit-mock', icon: PlusCircle }
+        { label: 'Home', href: '/' },
+        ...(user ? [{ label: 'Dashboard', href: '/dashboard' }] : []),
+        { label: 'Rank Calculator', href: '/calculator' },
+        { label: 'Submit Paper', href: '/submit-mock' }
       ];
 
   return (
-    <header className="site-header">
-      <div className="container">
-        <nav className="navbar">
-          {/* Brand */}
-          <Link href="/" className="brand" style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <span
-              className="brand-mark has-logo"
-              style={{
-                width: 42,
-                height: 42,
-                borderRadius: '50%',
-                overflow: 'hidden',
-                background: 'transparent',
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                flexShrink: 0
-              }}
-            >
-              <img
-                src="/logo.png"
-                alt="Examvory Logo"
-                width={42}
-                height={42}
-                style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block' }}
-              />
-            </span>
-            <span>
-              <span
-                style={{
-                  fontSize: '1.4rem',
-                  fontWeight: 900,
-                  fontFamily: 'Outfit, Inter, sans-serif',
-                  color: 'var(--text-main)',
-                  letterSpacing: '-0.02em',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 1
-                }}
+    <header className="chrome-global-bar">
+      <div className="container global-bar-inner">
+        <Link href="/" className="brand-lockup" aria-label="Examvory Home">
+          <span className="brand-badge" aria-hidden="true">
+            <img
+              src="/exam-aura-mark.png"
+              alt=""
+              width={40}
+              height={40}
+              className="brand-mark-img"
+            />
+          </span>
+          <span>Examvory</span>
+        </Link>
+
+        <nav className="top-nav-links" aria-label="Primary Navigation">
+          {navItems.map((item) => {
+            const isActive = pathname === item.href;
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                className={`nav-tab${isActive ? ' is-active' : ''}`}
+                aria-current={isActive ? 'page' : undefined}
               >
-                Exam<span style={{ color: 'var(--primary)' }}>vory</span>
-              </span>
-              <small
-                style={{
-                  display: 'block',
-                  fontSize: '0.66rem',
-                  fontWeight: 800,
-                  color: '#0284c7',
-                  letterSpacing: '0.04em',
-                  textTransform: 'uppercase'
-                }}
+                {item.label}
+              </Link>
+            );
+          })}
+        </nav>
+
+        <div className="global-actions">
+          {user ? (
+            <div className="user-menu-wrap" ref={menuWrapRef}>
+              <button
+                type="button"
+                className="user-chip"
+                aria-haspopup="menu"
+                aria-expanded={menuOpen}
+                onClick={() => setMenuOpen((prev) => !prev)}
               >
-                • ALL GOVT EXAM FREE MOCKS & SCORE PREDICTOR
-              </small>
-            </span>
-          </Link>
+                <span className="user-avatar">
+                  {user.avatar || (user.name ? user.name[0].toUpperCase() : 'U')}
+                </span>
+                <span>{user.name}</span>
+                <ChevronDown size={14} className="chev" aria-hidden="true" />
+              </button>
 
-          {/* Nav links */}
-          <ul className="nav-links">
-            {navItems.map((item) => {
-              const Icon = item.icon;
-              const isActive = pathname === item.href;
-              return (
-                <li key={item.href}>
-                  <Link
-                    href={item.href}
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: 6,
-                      fontWeight: isActive ? 700 : 600,
-                      color: isActive ? 'var(--primary)' : 'var(--text-muted)',
-                      background: isActive ? 'rgba(79, 70, 229, 0.08)' : 'transparent',
-                      border: isActive ? '1px solid rgba(79, 70, 229, 0.25)' : '1px solid transparent',
-                      boxShadow: isActive ? '0 2px 8px rgba(79, 70, 229, 0.12)' : 'none'
-                    }}
-                  >
-                    <Icon size={16} color={isActive ? 'var(--primary)' : undefined} />
-                    <span>{item.label}</span>
-                  </Link>
-                </li>
-              );
-            })}
-
-            {/* Candidate Dashboard Shortcut when logged in (Students Only - removed for Admin) */}
-            {user && !isAdmin && (
-              <li>
-                <Link
-                  href="/dashboard"
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 6,
-                    fontWeight: pathname === '/dashboard' ? 700 : 600,
-                    color: pathname === '/dashboard' ? 'var(--primary)' : 'var(--text-muted)',
-                    background: pathname === '/dashboard' ? 'rgba(79, 70, 229, 0.08)' : 'transparent',
-                    border: pathname === '/dashboard' ? '1px solid rgba(79, 70, 229, 0.25)' : '1px solid transparent'
-                  }}
-                >
-                  <LayoutDashboard size={16} color="var(--primary)" />
-                  <span>Dashboard</span>
-                </Link>
-              </li>
-            )}
-
-            {/* Admin Portal Shortcut if Admin is logged in */}
-            {user && isAdmin && (
-              <li>
-                <Link
-                  href="/admin"
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 6,
-                    padding: '5px 12px',
-                    borderRadius: 999,
-                    background: pathname === '/admin' ? 'rgba(124, 58, 237, 0.14)' : 'rgba(124, 58, 237, 0.07)',
-                    border: '1px solid rgba(124, 58, 237, 0.3)',
-                    color: '#7c3aed',
-                    fontSize: '0.82rem',
-                    fontWeight: 700
-                  }}
-                >
-                  <ShieldCheck size={14} color="#7c3aed" />
-                  <span>Admin Panel</span>
-                </Link>
-              </li>
-            )}
-          </ul>
-
-          {/* Auth button / user profile */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            {user ? (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <Link
-                  href={isAdmin ? '/admin' : '/dashboard'}
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 8,
-                    padding: '5px 14px',
-                    borderRadius: 999,
-                    background: 'var(--bg-surface)',
-                    border: '1px solid var(--border-medium)',
-                    boxShadow: '0 2px 8px rgba(15, 23, 42, 0.06)',
-                    textDecoration: 'none'
-                  }}
-                >
-                  <div
-                    style={{
-                      width: 28,
-                      height: 28,
-                      borderRadius: '50%',
-                      background: isAdmin
-                        ? 'linear-gradient(135deg, #7c3aed, #9333ea)'
-                        : 'linear-gradient(135deg, #4f46e5, #0284c7)',
-                      color: '#fff',
-                      display: 'grid',
-                      placeItems: 'center',
-                      fontSize: '0.75rem',
-                      fontWeight: 800,
-                      boxShadow: '0 2px 8px rgba(79, 70, 229, 0.3)'
-                    }}
-                  >
-                    {user.avatar || (user.name ? user.name[0].toUpperCase() : 'U')}
-                  </div>
-                  <div style={{ lineHeight: 1.2 }}>
-                    <div style={{ fontSize: '0.84rem', fontWeight: 700, color: 'var(--text-main)' }}>
-                      {user.name}
-                    </div>
-                    <div style={{ fontSize: '0.68rem', color: isAdmin ? '#7c3aed' : '#059669', fontWeight: 700, textTransform: 'uppercase' }}>
+              {menuOpen && (
+                <div className="user-dropdown" role="menu">
+                  <div className="user-dd-head">
+                    <div className="user-dd-name">{user.name}</div>
+                    <div className="user-dd-meta">
+                      {user.targetExam ? `${user.targetExam} · ` : ''}
                       {user.role}
                     </div>
                   </div>
-                </Link>
 
-                <button
-                  onClick={logout}
-                  title="Logout"
-                  className="btn btn-soft btn-sm"
-                  style={{ width: 36, height: 36, padding: 0, borderRadius: '50%' }}
-                >
-                  <LogOut size={15} />
-                </button>
-              </div>
-            ) : (
-              <Link href="/login" className="btn btn-primary btn-sm">
-                <User size={15} />
-                <span>Sign In / Register</span>
-              </Link>
-            )}
-          </div>
-        </nav>
+                  <Link
+                    href={isAdmin ? '/admin' : '/dashboard'}
+                    role="menuitem"
+                    className="user-dd-item"
+                    onClick={() => setMenuOpen(false)}
+                  >
+                    <User size={16} aria-hidden="true" />
+                    <span>{isAdmin ? 'Admin Portal' : 'Profile & Dashboard'}</span>
+                  </Link>
+
+                  {!isAdmin && (
+                    <Link
+                      href="/dashboard"
+                      role="menuitem"
+                      className="user-dd-item"
+                      onClick={() => setMenuOpen(false)}
+                    >
+                      <CheckSquare size={16} aria-hidden="true" />
+                      <span>Attempted Mock Tests</span>
+                    </Link>
+                  )}
+
+                  {isAdmin && (
+                    <Link
+                      href="/admin/mocks"
+                      role="menuitem"
+                      className="user-dd-item"
+                      onClick={() => setMenuOpen(false)}
+                    >
+                      <ShieldCheck size={16} aria-hidden="true" />
+                      <span>Manage Mock Tests</span>
+                    </Link>
+                  )}
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="user-dd-item is-danger"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      logout();
+                    }}
+                  >
+                    <LogOut size={16} aria-hidden="true" />
+                    <span>Logout</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : (
+            <Link href="/login" className="btn btn-sky btn-sm">
+              Sign In / Register
+            </Link>
+          )}
+        </div>
       </div>
     </header>
   );

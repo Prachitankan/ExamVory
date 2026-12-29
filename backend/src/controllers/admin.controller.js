@@ -276,8 +276,10 @@ export const parseMockPdfFile = async (req, res) => {
       return res.status(400).json({ error: 'Please upload a valid answer key PDF or HTML file.' });
     }
 
-    const { category, paperType, subject, questionsPerTest, durationMinutes, correctMarks, negativeMarks } = req.body || {};
+    const { exam, examGroup, category, paperType, subject, questionsPerTest, durationMinutes, correctMarks, negativeMarks } = req.body || {};
+    const resolvedExam = String(exam || examGroup || '').trim().slice(0, 60);
     const parseOptions = {
+      ...(resolvedExam ? { exam: resolvedExam } : {}),
       category: category && category.trim() ? category.trim() : '',
       paperType: paperType || 'FULL',
       subject: subject && subject.trim() ? subject.trim() : '',

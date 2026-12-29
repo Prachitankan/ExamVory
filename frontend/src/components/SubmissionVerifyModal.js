@@ -15,7 +15,9 @@ import {
   RotateCcw,
   Search,
   Eye,
-  Layers
+  Layers,
+  GitMerge,
+  Undo2
 } from 'lucide-react';
 import { fetchApi } from '../utils/api';
 import { renderFormattedText, stripOptionNumberPrefix } from '../utils/formatText';
@@ -39,8 +41,15 @@ export default function SubmissionVerifyModal({
   const [draft, setDraft] = useState(null);
   const [savingKey, setSavingKey] = useState(null);
   const [saveNotice, setSaveNotice] = useState(null); // { type: 'success'|'error', text: string }
+  const [createFullMock, setCreateFullMock] = useState(true);
+  const [createSectionals, setCreateSectionals] = useState(true);
+  const [sectionalGroups, setSectionalGroups] = useState([]);
+  const [mergeMode, setMergeMode] = useState(false);
+  const [mergeSelectionIds, setMergeSelectionIds] = useState([]);
+  const [builderNotice, setBuilderNotice] = useState(null);
   const questionCardRefs = useRef({});
   const questionsContainerRef = useRef(null);
+  const groupIdCounterRef = useRef(1);
 
   const allQuestions = useMemo(() => {
     if (!preview || preview.error) return [];
@@ -68,14 +77,200 @@ export default function SubmissionVerifyModal({
     return Array.from(map.values());
   }, [preview, allQuestions]);
 
-  // Reset local section/editor state when switching to a different submission
+  const sectionNamesKey = useMemo(
+    () => sectionsWithCounts.map((s) => s.name).join('\u0001'),
+    [sectionsWithCounts]
+  );
+
+  const sectionCountMap = useMemo(() => {
+    const map = {};
+    sectionsWithCounts.forEach((s) => {
+      map[s.name] = s.count;
+    });
+    return map;
+  }, [sectionsWithCounts]);
+
+  const makeInitialSectionalGroups = (sections) =>
+    sections.map((sec) => ({
+      id: `sg_${groupIdCounterRef.current++}`,
+      name: sec.name,
+      sourceSections: [sec.name],
+      selected: true
+    }));
+
+  // Reset local section/editor state when switching to a different submission or shift
   useEffect(() => {
     setSelectedSection('ALL');
     setSearchQuery('');
     setEditingKey(null);
     setDraft(null);
     setSaveNotice(null);
+    setCreateFullMock(true);
+    setCreateSectionals(true);
+    setMergeMode(false);
+    setMergeSelectionIds([]);
+    setBuilderNotice(null);
   }, [submission?.id, preview?.activeShiftIndex]);
+
+  // Initialize sectional builder rows only when the submission/shift section list changes
+  useEffect(() => {
+    if (!sectionNamesKey) {
+      setSectionalGroups([]);
+      return;
+    }
+    setSectionalGroups(makeInitialSectionalGroups(sectionsWithCounts));
+    setMergeMode(false);
+    setMergeSelectionIds([]);
+    setBuilderNotice(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [submission?.id, preview?.activeShiftIndex, sectionNamesKey]);
+
+  const selectedSectionalGroups = useMemo(
+    () => (createSectionals ? sectionalGroups.filter((g) => g.selected) : []),
+    [createSectionals, sectionalGroups]
+  );
+
+  const isSectionalPlanCustomized = useMemo(() => {
+    if (sectionalGroups.length !== sectionsWithCounts.length) return true;
+    return sectionalGroups.some(
+      (g, idx) =>
+        !g.selected ||
+        g.sourceSections.length !== 1 ||
+        g.sourceSections[0] !== sectionsWithCounts[idx]?.name ||
+        g.name.trim() !== sectionsWithCounts[idx]?.name
+    );
+  }, [sectionalGroups, sectionsWithCounts]);
+
+  const getGroupQuestionCount = (group) =>
+    group.sourceSections.reduce((sum, src) => sum + (sectionCountMap[src] || 0), 0);
+
+  const handleToggleGroupSelected = (groupId) => {
+    setSectionalGroups((prev) =>
+      prev.map((g) => (g.id === groupId ? { ...g, selected: !g.selected } : g))
+    );
+    setBuilderNotice(null);
+  };
+
+  const handleRenameGroup = (groupId, nextName) => {
+    setSectionalGroups((prev) =>
+      prev.map((g) => (g.id === groupId ? { ...g, name: nextName } : g))
+    );
+  };
+
+  const handleToggleMergePick = (groupId) => {
+    setMergeSelectionIds((prev) =>
+      prev.includes(groupId) ? prev.filter((id) => id !== groupId) : [...prev, groupId]
+    );
+  };
+
+  const handleMergeSelectedGroups = () => {
+    if (mergeSelectionIds.length < 2) {
+      setBuilderNotice('Select at least 2 sections to merge into one sectional test.');
+      return;
+    }
+    const pickSet = new Set(mergeSelectionIds);
+    const toMerge = sectionalGroups.filter((g) => pickSet.has(g.id));
+    if (toMerge.length < 2) return;
+
+    const mergedSources = [];
+    const seen = new Set();
+    toMerge.forEach((g) => {
+      g.sourceSections.forEach((s) => {
+        if (!seen.has(s)) {
+          seen.add(s);
+          mergedSources.push(s);
+        }
+      });
+    });
+
+    const defaultMergedName = toMerge
+      .map((g) => g.name.trim() || g.sourceSections.join(' + '))
+      .join(' + ')
+      .slice(0, 120);
+
+    const firstIdx = sectionalGroups.findIndex((g) => pickSet.has(g.id));
+    const mergedRow = {
+      id: `sg_${groupIdCounterRef.current++}`,
+      name: defaultMergedName,
+      sourceSections: mergedSources,
+      selected: true
+    };
+
+    const next = [];
+    sectionalGroups.forEach((g, idx) => {
+      if (idx === firstIdx) {
+        next.push(mergedRow);
+      } else if (!pickSet.has(g.id)) {
+        next.push(g);
+      }
+    });
+
+    setSectionalGroups(next);
+    setMergeMode(false);
+    setMergeSelectionIds([]);
+    setBuilderNotice(`Merged ${toMerge.length} sections into "${defaultMergedName}" (sectional tests only — Full Mock unchanged).`);
+  };
+
+  const handleUnmergeGroup = (groupId) => {
+    const target = sectionalGroups.find((g) => g.id === groupId);
+    if (!target || target.sourceSections.length <= 1) return;
+    const restoredRows = target.sourceSections.map((src) => ({
+      id: `sg_${groupIdCounterRef.current++}`,
+      name: src,
+      sourceSections: [src],
+      selected: target.selected
+    }));
+    const next = [];
+    sectionalGroups.forEach((g) => {
+      if (g.id === groupId) next.push(...restoredRows);
+      else next.push(g);
+    });
+    setSectionalGroups(next);
+    setBuilderNotice(`Split "${target.name}" back into ${restoredRows.length} separate sections.`);
+  };
+
+  const handleResetSectionalBuilder = () => {
+    setSectionalGroups(makeInitialSectionalGroups(sectionsWithCounts));
+    setMergeMode(false);
+    setMergeSelectionIds([]);
+    setBuilderNotice('Reset sectional test list back to original detected sections.');
+  };
+
+  const canApproveMocks =
+    !approving &&
+    !loadingPreview &&
+    !preview?.error &&
+    !mergeMode &&
+    (createFullMock || selectedSectionalGroups.length > 0) &&
+    (!createSectionals || selectedSectionalGroups.length > 0);
+
+  const approveButtonLabel = (() => {
+    if (approving) return 'Publishing Mocks...';
+    if (!createFullMock && !createSectionals) return 'Select Mock Output';
+    if (createSectionals && selectedSectionalGroups.length === 0) return 'Select Section(s)';
+    if (createFullMock && createSectionals) {
+      return `Approve (1 Full + ${selectedSectionalGroups.length} Sec)`;
+    }
+    if (createFullMock) return 'Approve Full Mock Only';
+    return `Approve ${selectedSectionalGroups.length} Sectional${selectedSectionalGroups.length === 1 ? '' : 's'}`;
+  })();
+
+  const handleConfirmApprove = () => {
+    if (!canApproveMocks) return;
+    const payload = {
+      createFullMock,
+      createSectionals,
+      ...(createSectionals
+        ? {
+            sectionalPlan: selectedSectionalGroups.map((g) => ({
+              name: g.name.trim() || g.sourceSections.join(' + '),
+              sourceSections: g.sourceSections
+            }))
+          }
+        : {})
+    };
+    onApprove(submission.id, payload);
+  };
 
   const sectionFilteredQuestions = useMemo(() => {
     if (selectedSection === 'ALL') return allQuestions;
@@ -549,6 +744,410 @@ export default function SubmissionVerifyModal({
                   </div>
                 </div>
               )}
+
+              {/* Mock Creation Options: Full Mock + Sectional Test Builder (Sectionals Only) */}
+              <div
+                style={{
+                  padding: '16px',
+                  borderRadius: 12,
+                  background: '#ffffff',
+                  border: '1.5px solid #cbd5e1',
+                  display: 'grid',
+                  gap: 14
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.88rem', fontWeight: 800, color: '#0f172a' }}>
+                    <ShieldCheck size={16} color="#059669" />
+                    <span>Mock Creation Options</span>
+                  </div>
+                  <span style={{ fontSize: '0.73rem', fontWeight: 600, color: '#64748b' }}>
+                    Rename / merge applies to <strong>sectional tests only</strong> — Full Mock stays untouched.
+                  </span>
+                </div>
+
+                {/* Top-level checkboxes: Full Mock & Sectional Tests */}
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 10 }}>
+                  <label
+                    style={{
+                      display: 'flex',
+                      alignItems: 'flex-start',
+                      gap: 10,
+                      padding: '12px 14px',
+                      borderRadius: 10,
+                      cursor: 'pointer',
+                      border: createFullMock ? '1.5px solid #059669' : '1px solid #cbd5e1',
+                      background: createFullMock ? 'rgba(5, 150, 105, 0.06)' : '#f8fafc',
+                      transition: 'all 140ms ease'
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={createFullMock}
+                      onChange={(e) => setCreateFullMock(e.target.checked)}
+                      style={{ marginTop: 2, width: 16, height: 16, accentColor: '#059669', cursor: 'pointer', flexShrink: 0 }}
+                    />
+                    <span style={{ display: 'grid', gap: 2 }}>
+                      <span style={{ fontSize: '0.85rem', fontWeight: 800, color: '#0f172a' }}>
+                        Create Full Mock Test
+                      </span>
+                      <span style={{ fontSize: '0.75rem', color: '#475569', lineHeight: 1.35 }}>
+                        All {allQuestions.length} Qs across {sectionsWithCounts.length} original section{sectionsWithCounts.length === 1 ? '' : 's'} (unchanged).
+                      </span>
+                    </span>
+                  </label>
+
+                  <label
+                    style={{
+                      display: 'flex',
+                      alignItems: 'flex-start',
+                      gap: 10,
+                      padding: '12px 14px',
+                      borderRadius: 10,
+                      cursor: 'pointer',
+                      border: createSectionals ? '1.5px solid #4f46e5' : '1px solid #cbd5e1',
+                      background: createSectionals ? 'rgba(79, 70, 229, 0.06)' : '#f8fafc',
+                      transition: 'all 140ms ease'
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={createSectionals}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setCreateSectionals(checked);
+                        if (!checked) {
+                          setMergeMode(false);
+                          setMergeSelectionIds([]);
+                        }
+                      }}
+                      style={{ marginTop: 2, width: 16, height: 16, accentColor: '#4f46e5', cursor: 'pointer', flexShrink: 0 }}
+                    />
+                    <span style={{ display: 'grid', gap: 2 }}>
+                      <span style={{ fontSize: '0.85rem', fontWeight: 800, color: '#0f172a' }}>
+                        Create Sectional Test(s)
+                      </span>
+                      <span style={{ fontSize: '0.75rem', color: '#475569', lineHeight: 1.35 }}>
+                        Choose sections below, rename them, or merge 2+ into one sectional test.
+                      </span>
+                    </span>
+                  </label>
+                </div>
+
+                {/* Validation warning when neither mock output is selected */}
+                {!createFullMock && !createSectionals && (
+                  <div
+                    role="alert"
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                      padding: '9px 12px',
+                      borderRadius: 8,
+                      background: 'rgba(225, 29, 72, 0.08)',
+                      border: '1px solid rgba(225, 29, 72, 0.25)',
+                      color: '#be123c',
+                      fontSize: '0.78rem',
+                      fontWeight: 700
+                    }}
+                  >
+                    <AlertCircle size={15} />
+                    <span>Please check &ldquo;Create Full Mock Test&rdquo; and/or &ldquo;Create Sectional Test(s)&rdquo; before approving.</span>
+                  </div>
+                )}
+
+                {/* Sectional Builder Panel (only shown when Create Sectional Tests is checked) */}
+                {createSectionals && sectionalGroups.length > 0 && (
+                  <div
+                    style={{
+                      padding: '12px 14px',
+                      borderRadius: 10,
+                      background: '#f8fafc',
+                      border: '1px solid #cbd5e1',
+                      display: 'grid',
+                      gap: 10
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                      <div style={{ fontSize: '0.78rem', fontWeight: 800, color: '#1e293b' }}>
+                        {mergeMode
+                          ? `Select 2+ sections to merge (${mergeSelectionIds.length} picked)`
+                          : `Sectional Tests (${selectedSectionalGroups.length} of ${sectionalGroups.length} selected)`}
+                      </div>
+
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                        {!mergeMode ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => setSectionalGroups((prev) => prev.map((g) => ({ ...g, selected: true })))}
+                              style={{
+                                fontSize: '0.72rem',
+                                fontWeight: 700,
+                                padding: '4px 9px',
+                                borderRadius: 6,
+                                border: '1px solid #cbd5e1',
+                                background: '#ffffff',
+                                color: '#334155',
+                                cursor: 'pointer'
+                              }}
+                            >
+                              Select All
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setSectionalGroups((prev) => prev.map((g) => ({ ...g, selected: false })))}
+                              style={{
+                                fontSize: '0.72rem',
+                                fontWeight: 700,
+                                padding: '4px 9px',
+                                borderRadius: 6,
+                                border: '1px solid #cbd5e1',
+                                background: '#ffffff',
+                                color: '#334155',
+                                cursor: 'pointer'
+                              }}
+                            >
+                              Clear
+                            </button>
+                            {sectionalGroups.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setMergeMode(true);
+                                  setMergeSelectionIds([]);
+                                  setBuilderNotice(null);
+                                }}
+                                style={{
+                                  fontSize: '0.72rem',
+                                  fontWeight: 700,
+                                  padding: '4px 10px',
+                                  borderRadius: 6,
+                                  border: '1px solid #4f46e5',
+                                  background: 'rgba(79, 70, 229, 0.08)',
+                                  color: '#4338ca',
+                                  cursor: 'pointer',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 4
+                                }}
+                              >
+                                <GitMerge size={13} />
+                                <span>Merge Sections</span>
+                              </button>
+                            )}
+                            {isSectionalPlanCustomized && (
+                              <button
+                                type="button"
+                                onClick={handleResetSectionalBuilder}
+                                style={{
+                                  fontSize: '0.72rem',
+                                  fontWeight: 700,
+                                  padding: '4px 9px',
+                                  borderRadius: 6,
+                                  border: '1px solid #cbd5e1',
+                                  background: '#ffffff',
+                                  color: '#475569',
+                                  cursor: 'pointer',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 4
+                                }}
+                              >
+                                <Undo2 size={12} />
+                                <span>Reset</span>
+                              </button>
+                            )}
+                          </>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              onClick={handleMergeSelectedGroups}
+                              disabled={mergeSelectionIds.length < 2}
+                              style={{
+                                fontSize: '0.72rem',
+                                fontWeight: 700,
+                                padding: '4px 10px',
+                                borderRadius: 6,
+                                border: '1px solid #4f46e5',
+                                background: mergeSelectionIds.length >= 2 ? '#4f46e5' : '#e2e8f0',
+                                color: mergeSelectionIds.length >= 2 ? '#ffffff' : '#64748b',
+                                cursor: mergeSelectionIds.length >= 2 ? 'pointer' : 'not-allowed',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 4
+                              }}
+                            >
+                              <GitMerge size={13} />
+                              <span>Combine ({mergeSelectionIds.length}) into 1</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setMergeMode(false);
+                                setMergeSelectionIds([]);
+                                setBuilderNotice(null);
+                              }}
+                              style={{
+                                fontSize: '0.72rem',
+                                fontWeight: 700,
+                                padding: '4px 9px',
+                                borderRadius: 6,
+                                border: '1px solid #cbd5e1',
+                                background: '#ffffff',
+                                color: '#334155',
+                                cursor: 'pointer'
+                              }}
+                            >
+                              Cancel
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+
+                    {builderNotice && (
+                      <div style={{ fontSize: '0.74rem', fontWeight: 600, color: '#4338ca', background: 'rgba(79, 70, 229, 0.08)', padding: '6px 10px', borderRadius: 6 }}>
+                        {builderNotice}
+                      </div>
+                    )}
+
+                    <div style={{ display: 'grid', gap: 8 }}>
+                      {sectionalGroups.map((group) => {
+                        const qCount = getGroupQuestionCount(group);
+                        const isPickedForMerge = mergeSelectionIds.includes(group.id);
+                        const isMerged = group.sourceSections.length > 1;
+                        return (
+                          <div
+                            key={group.id}
+                            style={{
+                              display: 'grid',
+                              gap: 6,
+                              padding: '9px 12px',
+                              borderRadius: 8,
+                              background: '#ffffff',
+                              border: mergeMode
+                                ? isPickedForMerge
+                                  ? '1.5px solid #4f46e5'
+                                  : '1px solid #cbd5e1'
+                                : group.selected
+                                  ? '1px solid rgba(5, 150, 105, 0.45)'
+                                  : '1px solid #e2e8f0',
+                              opacity: !mergeMode && !group.selected ? 0.65 : 1
+                            }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                              <input
+                                type="checkbox"
+                                checked={mergeMode ? isPickedForMerge : group.selected}
+                                onChange={() =>
+                                  mergeMode
+                                    ? handleToggleMergePick(group.id)
+                                    : handleToggleGroupSelected(group.id)
+                                }
+                                aria-label={
+                                  mergeMode
+                                    ? `Pick ${group.name} to merge`
+                                    : `Include ${group.name} sectional test`
+                                }
+                                style={{
+                                  width: 16,
+                                  height: 16,
+                                  accentColor: mergeMode ? '#4f46e5' : '#059669',
+                                  cursor: 'pointer',
+                                  flexShrink: 0
+                                }}
+                              />
+
+                              <input
+                                type="text"
+                                value={group.name}
+                                onChange={(e) => handleRenameGroup(group.id, e.target.value)}
+                                maxLength={120}
+                                aria-label={`Rename sectional test for ${group.sourceSections.join(', ')}`}
+                                placeholder="Enter sectional test name..."
+                                disabled={mergeMode}
+                                style={{
+                                  flex: '1 1 220px',
+                                  minWidth: 180,
+                                  padding: '5px 10px',
+                                  borderRadius: 6,
+                                  border: '1px solid #cbd5e1',
+                                  fontSize: '0.82rem',
+                                  fontWeight: 700,
+                                  color: '#0f172a',
+                                  background: mergeMode ? '#f8fafc' : '#ffffff'
+                                }}
+                              />
+
+                              <span
+                                style={{
+                                  fontSize: '0.72rem',
+                                  fontWeight: 700,
+                                  padding: '3px 9px',
+                                  borderRadius: 999,
+                                  background: 'rgba(15, 23, 42, 0.06)',
+                                  color: '#334155',
+                                  whiteSpace: 'nowrap'
+                                }}
+                              >
+                                {qCount} Qs
+                              </span>
+
+                              {isMerged && !mergeMode && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleUnmergeGroup(group.id)}
+                                  style={{
+                                    fontSize: '0.72rem',
+                                    fontWeight: 700,
+                                    padding: '3px 8px',
+                                    borderRadius: 6,
+                                    border: '1px solid rgba(217, 119, 6, 0.35)',
+                                    background: 'rgba(245, 158, 11, 0.1)',
+                                    color: '#b45309',
+                                    cursor: 'pointer',
+                                    whiteSpace: 'nowrap'
+                                  }}
+                                >
+                                  Unmerge
+                                </button>
+                              )}
+                            </div>
+
+                            {(isMerged || group.name.trim() !== group.sourceSections[0]) && (
+                              <div style={{ paddingLeft: 26, display: 'flex', flexWrap: 'wrap', gap: 5, alignItems: 'center', fontSize: '0.7rem', color: '#64748b' }}>
+                                <span>{isMerged ? 'Merged from:' : 'Original section:'}</span>
+                                {group.sourceSections.map((src) => (
+                                  <span
+                                    key={src}
+                                    style={{
+                                      padding: '1px 7px',
+                                      borderRadius: 999,
+                                      background: isMerged ? 'rgba(79, 70, 229, 0.08)' : '#f1f5f9',
+                                      color: isMerged ? '#4338ca' : '#475569',
+                                      fontWeight: 600
+                                    }}
+                                  >
+                                    {src}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {selectedSectionalGroups.length === 0 && !mergeMode && (
+                      <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#be123c' }}>
+                        Select at least one section above, or uncheck &ldquo;Create Sectional Test(s)&rdquo;.
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
 
               {/* Clickable Section Pills */}
               {sectionsWithCounts.length > 0 && (
@@ -1043,14 +1642,38 @@ export default function SubmissionVerifyModal({
 
               {/* Dynamic Ingestion Summary */}
               <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', background: '#f8fafc', padding: '10px 14px', borderRadius: 8, border: '1px solid var(--border-subtle)' }}>
-                💡 <strong style={{ color: 'var(--text-main)' }}>On Approval:</strong> Publishes{' '}
-                <strong>1 Full Mock Test</strong> ({allQuestions.length} Questions across {sectionsWithCounts.length} section{sectionsWithCounts.length === 1 ? '' : 's'}) plus subject sectional mocks under{' '}
-                <strong>{preview.category || submission.category}</strong>
-                {totalEditedCount > 0 ? (
+                💡 <strong style={{ color: 'var(--text-main)' }}>On Approval:</strong>{' '}
+                {!createFullMock && !createSectionals ? (
+                  <span style={{ color: '#be123c', fontWeight: 700 }}>Select Full Mock and/or Sectional Tests above to publish.</span>
+                ) : (
                   <>
-                    {' '}with all <strong style={{ color: '#b45309' }}>{totalEditedCount} edited question(s)</strong> applied.
+                    Publishes{' '}
+                    {createFullMock && (
+                      <>
+                        <strong>1 Full Mock Test</strong> ({allQuestions.length} Qs across {sectionsWithCounts.length} original section{sectionsWithCounts.length === 1 ? '' : 's'}, unchanged)
+                        {createSectionals && selectedSectionalGroups.length > 0 ? ' + ' : ''}
+                      </>
+                    )}
+                    {createSectionals && (
+                      selectedSectionalGroups.length > 0 ? (
+                        <>
+                          <strong>{selectedSectionalGroups.length} Sectional Test{selectedSectionalGroups.length === 1 ? '' : 's'}</strong>{' '}
+                          ({selectedSectionalGroups
+                            .map((g) => `"${g.name.trim() || g.sourceSections.join(' + ')}" (${getGroupQuestionCount(g)} Qs)`)
+                            .join(', ')})
+                        </>
+                      ) : (
+                        <span style={{ color: '#be123c', fontWeight: 700 }}>0 sectional sections selected</span>
+                      )
+                    )}{' '}
+                    under <strong>{preview.category || submission.category}</strong>
+                    {totalEditedCount > 0 ? (
+                      <>
+                        {' '}with all <strong style={{ color: '#b45309' }}>{totalEditedCount} edited question(s)</strong> applied.
+                      </>
+                    ) : '.'}
                   </>
-                ) : '.'}
+                )}
               </div>
             </div>
           )}
@@ -1098,18 +1721,19 @@ export default function SubmissionVerifyModal({
 
             <button
               type="button"
-              onClick={() => onApprove(submission.id)}
-              disabled={approving || loadingPreview || Boolean(preview?.error)}
+              onClick={handleConfirmApprove}
+              disabled={!canApproveMocks}
               className="btn btn-primary"
               style={{
                 fontWeight: 700,
                 gap: 6,
-                background: 'linear-gradient(135deg, #059669, #10b981)',
-                boxShadow: '0 4px 14px rgba(16, 185, 129, 0.3)'
+                background: canApproveMocks ? 'linear-gradient(135deg, #059669, #10b981)' : '#cbd5e1',
+                boxShadow: canApproveMocks ? '0 4px 14px rgba(16, 185, 129, 0.3)' : 'none',
+                cursor: canApproveMocks ? 'pointer' : 'not-allowed'
               }}
             >
               <CheckCircle2 size={16} />
-              <span>{approving ? 'Publishing Mocks...' : 'Approve & Create Mocks'}</span>
+              <span>{approveButtonLabel}</span>
             </button>
           </div>
         </div>

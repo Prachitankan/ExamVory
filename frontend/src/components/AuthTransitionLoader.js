@@ -18,15 +18,14 @@ export default function AuthTransitionLoader() {
       <div className="auth-transition-card">
         <div className="auth-transition-brand">
           <img
-            src="/logo.png"
+            src="/exam-aura-mark.png"
             alt=""
-            width={28}
-            height={28}
-            style={{ width: 28, height: 28, objectFit: 'contain', borderRadius: '50%' }}
+            width={34}
+            height={34}
+            className="brand-mark-img"
+            style={{ width: 34, height: 34 }}
           />
-          <span>
-            Exam<span style={{ color: 'var(--primary)' }}>vory</span>
-          </span>
+          <span>Examvory</span>
         </div>
 
         <progress

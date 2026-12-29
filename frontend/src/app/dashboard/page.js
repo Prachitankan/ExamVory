@@ -128,7 +128,8 @@ export default function CandidateDashboardPage() {
       <section
         style={{
           borderBottom: '1px solid var(--border-subtle)',
-          background: '#ffffff',
+          background: 'rgba(255, 255, 255, 0.52)',
+          backdropFilter: 'blur(14px)',
           padding: '36px 0 28px 0'
         }}
       >
@@ -430,6 +431,7 @@ export default function CandidateDashboardPage() {
       {/* Main Content Area: Added Test Series Exam Wise */}
       <section style={{ padding: '30px 0' }}>
         <div className="container">
+          <div className="attempted-block">
           <div
             style={{
               display: 'flex',
@@ -849,6 +851,7 @@ export default function CandidateDashboardPage() {
               ))}
             </div>
           )}
+          </div>
         </div>
       </section>
     </div>

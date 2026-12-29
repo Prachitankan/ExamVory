@@ -65,20 +65,15 @@ export default function StoriesPage() {
             {stories.map((story) => (
               <div key={story.id} className="clay-card" style={{ padding: 32, background: '#ffffff', border: '1px solid var(--border-subtle)' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 14, marginBottom: 20 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-                    <div style={{
-                      width: 56,
-                      height: 56,
-                      borderRadius: 18,
-                      background: 'linear-gradient(135deg, #4f46e5, #0284c7)',
-                      color: '#fff',
-                      display: 'grid',
-                      placeItems: 'center',
-                      fontSize: '1.3rem',
-                      fontWeight: 900,
-                      boxShadow: '0 4px 14px rgba(79, 70, 229, 0.25)'
-                    }}>
-                      {story.avatar || 'CD'}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 18 }}>
+                    <div className="story-photo-frame" style={{ padding: 4, borderRadius: 20 }}>
+                      {story.photoUrl ? (
+                        <img src={story.photoUrl} alt={story.candidateName} className="story-photo-avatar" style={{ width: 64, height: 64, borderRadius: 14, borderWidth: 2, fontSize: '1.2rem' }} />
+                      ) : (
+                        <div className="story-photo-avatar" style={{ width: 64, height: 64, borderRadius: 14, borderWidth: 2, fontSize: '1.2rem' }}>
+                          {story.avatar || 'CD'}
+                        </div>
+                      )}
                     </div>
 
                     <div>

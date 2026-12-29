@@ -14,9 +14,11 @@ import {
 } from 'lucide-react';
 import { fetchApi } from '../../utils/api';
 import { useAuth } from '../../context/AuthContext';
+import { ALL_EXAM_GROUPS } from '../../utils/categories';
 import RequireAuth from '../../components/RequireAuth';
 
 const MAX_PDF_BYTES = 25 * 1024 * 1024; // 25 MB
+const EXAM_GROUP_SUGGESTIONS = ALL_EXAM_GROUPS.filter((g) => g.key !== 'ALL');
 
 function formatFileSize(bytes) {
   if (!bytes || bytes < 1024) return `${bytes || 0} B`;
@@ -28,6 +30,9 @@ export default function SubmitMockPage() {
   const { user } = useAuth();
   const formHeadingId = useId();
   const titleId = useId();
+  const examGroupId = useId();
+  const examGroupListId = useId();
+  const categoryId = useId();
   const modeUrlId = useId();
   const modePdfId = useId();
   const urlInputId = useId();
@@ -39,15 +44,17 @@ export default function SubmitMockPage() {
   const errorId = useId();
 
   const titleRef = useRef(null);
+  const examGroupRef = useRef(null);
   const urlRef = useRef(null);
   const pdfRef = useRef(null);
 
   const [examTitle, setExamTitle] = useState('');
+  const [examGroup, setExamGroup] = useState('');
+  const [categoryName, setCategoryName] = useState('');
   const [submissionMode, setSubmissionMode] = useState('url'); // 'url' | 'pdf'
   const [paperUrl, setPaperUrl] = useState('');
   const [pdfFile, setPdfFile] = useState(null);
   const [isDragging, setIsDragging] = useState(false);
-  const [category] = useState('Assistant Section Officer');
   const [submittedBy, setSubmittedBy] = useState('');
   const [notes, setNotes] = useState('');
   const [loading, setLoading] = useState(false);
@@ -111,6 +118,15 @@ export default function SubmitMockPage() {
   const handleSubmit = async (e) => {
     e.preventDefault();
     const trimmedTitle = examTitle.trim();
+    const trimmedExamGroup = examGroup.trim();
+    const trimmedCategory = categoryName.trim();
+
+    if (!trimmedExamGroup || trimmedExamGroup.length < 2) {
+      setError('Please enter an Exam Name (e.g. DSSSB, SSC, Railways, Banking, or a new exam name).');
+      setInvalidField('examGroup');
+      examGroupRef.current?.focus();
+      return;
+    }
 
     if (!trimmedTitle || trimmedTitle.length < 3) {
       setError('Please provide a valid Examination / Post Name (at least 3 characters).');
@@ -152,8 +168,9 @@ export default function SubmitMockPage() {
       if (submissionMode === 'pdf') {
         const formData = new FormData();
         formData.append('examTitle', trimmedTitle);
+        formData.append('examGroup', trimmedExamGroup);
         formData.append('submissionType', 'PDF');
-        formData.append('category', category);
+        formData.append('category', trimmedCategory);
         formData.append('submittedBy', submitter);
         formData.append('notes', notes.trim());
         formData.append('pdf', pdfFile);
@@ -167,9 +184,10 @@ export default function SubmitMockPage() {
           method: 'POST',
           body: JSON.stringify({
             examTitle: trimmedTitle,
+            examGroup: trimmedExamGroup,
             submissionType: 'URL',
             paperUrl: paperUrl.trim(),
-            category,
+            category: trimmedCategory,
             submittedBy: submitter,
             notes: notes.trim()
           })
@@ -179,6 +197,8 @@ export default function SubmitMockPage() {
       setSubmittedType(submissionMode);
       setSuccess(true);
       setExamTitle('');
+      setExamGroup('');
+      setCategoryName('');
       setPaperUrl('');
       setPdfFile(null);
       if (pdfRef.current) pdfRef.current.value = '';
@@ -246,9 +266,63 @@ export default function SubmitMockPage() {
               noValidate
               style={{ display: 'grid', gap: 20 }}
             >
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 14 }}>
+                <div className="form-field">
+                  <label htmlFor={examGroupId}>
+                    Exam Name <span aria-hidden="true" style={{ color: '#e11d48' }}>*</span>
+                  </label>
+                  <input
+                    ref={examGroupRef}
+                    id={examGroupId}
+                    name="examGroup"
+                    type="text"
+                    list={examGroupListId}
+                    placeholder="e.g. DSSSB, SSC, Railways, CTET..."
+                    value={examGroup}
+                    onChange={(e) => {
+                      setExamGroup(e.target.value);
+                      if (invalidField === 'examGroup') clearError();
+                    }}
+                    aria-invalid={invalidField === 'examGroup' ? 'true' : 'false'}
+                    aria-describedby={invalidField === 'examGroup' ? errorId : undefined}
+                    required
+                    minLength={2}
+                    maxLength={60}
+                    enterKeyHint="next"
+                  />
+                  <datalist id={examGroupListId}>
+                    {EXAM_GROUP_SUGGESTIONS.map((g) => (
+                      <option key={g.key} value={g.key}>{g.label}</option>
+                    ))}
+                  </datalist>
+                  <span className="form-hint">
+                    Pick an existing exam or enter a new exam name.
+                  </span>
+                </div>
+
+                <div className="form-field">
+                  <label htmlFor={categoryId}>
+                    Category / Post (Optional)
+                  </label>
+                  <input
+                    id={categoryId}
+                    name="category"
+                    type="text"
+                    placeholder="e.g. ASO, TGT, PGT, CGL Tier-1"
+                    value={categoryName}
+                    onChange={(e) => setCategoryName(e.target.value)}
+                    maxLength={80}
+                    enterKeyHint="next"
+                  />
+                  <span className="form-hint">
+                    Leave blank to auto-detect from the answer key PDF / URL.
+                  </span>
+                </div>
+              </div>
+
               <div className="form-field">
                 <label htmlFor={titleId}>
-                  Examination / Post Name <span aria-hidden="true" style={{ color: '#e11d48' }}>*</span>
+                  Paper / Shift Title <span aria-hidden="true" style={{ color: '#e11d48' }}>*</span>
                 </label>
                 <input
                   ref={titleRef}

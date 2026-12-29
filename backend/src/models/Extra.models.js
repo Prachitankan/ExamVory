@@ -47,6 +47,7 @@ const SubmissionSchema = new mongoose.Schema(
     fileSizeBytes: { type: Number, default: 0 },
     fileMimeType: { type: String, default: '' },
     fileHash: { type: String, default: '' },
+    examGroup: { type: String, default: '' },
     category: { type: String, default: 'General' },
     examYear: { type: String, default: '2025' },
     postCode: { type: String, default: '801/24' },
